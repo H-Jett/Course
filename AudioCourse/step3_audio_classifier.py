@@ -60,7 +60,7 @@ def train(gtzan_encoded, feature_extractor, label2id, id2label, num_labels):
     )
 
     model_name = model_id.split("/")[-1]
-    batch_size = 8
+    batch_size = 128
     gradient_accumulation_steps = 1
     num_train_epochs = 10
 
@@ -78,7 +78,8 @@ def train(gtzan_encoded, feature_extractor, label2id, id2label, num_labels):
         load_best_model_at_end=True,
         metric_for_best_model="accuracy",
         fp16=True,
-        push_to_hub=True,
+        push_to_hub=False,
+        report_to="none"
     )
 
     def compute_metrics(eval_pred):
@@ -92,10 +93,11 @@ def train(gtzan_encoded, feature_extractor, label2id, id2label, num_labels):
         training_args,
         train_dataset=gtzan_encoded["train"],
         eval_dataset=gtzan_encoded["test"],
-        tokenizer=feature_extractor,
+        processing_class=feature_extractor,
         compute_metrics=compute_metrics,
     )
     trainer.train()
+    trainer.save_model()
 
 
 if __name__ == "__main__":

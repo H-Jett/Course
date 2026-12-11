@@ -1,21 +1,23 @@
-# 建议使用 Python 3.10。安装命令：python -m pip install -r requirements.txt
-# step3 启用了 fp16 和 push_to_hub，需要支持 FP16 的 GPU、匹配的 PyTorch 构建，
-# 以及对目标 Hugging Face 仓库有写权限的登录凭据。
+# 以下版本取自当前 Python 3.12.3 环境。
+# 安装命令：python -m pip install -r requirements.txt
+# step3 启用了 fp16，需要支持 FP16 的 GPU 和匹配的 PyTorch 构建。
+# 训练结果默认保存到本地，不需要 Hugging Face 仓库写权限。
 
 # 音频读取、重采样与绘图。datasets 3.x 使用 SoundFile 和 librosa 解码音频。
-datasets>=3.6,<4
-soundfile>=0.12.1
-librosa>=0.10.2,<0.12
-numpy>=1.24,<2
-matplotlib>=3.7,<4
+datasets==3.6.0
+soundfile==0.13.1
+librosa==0.11.0
+numpy==1.26.4
+matplotlib==3.10.7
 
 # 分类、识别与合成。MusicGen 的 T5 分词器用到 SentencePiece。
-torch>=2.6,<3
-transformers>=4.46,<5
-sentencepiece>=0.2
-protobuf>=3.20.3
+# torch 为 NVIDIA 定制构建，其他环境安装此版本需要对应的安装源或 wheel。
+torch==2.10.0a0+b558c986e8.nv25.11
+transformers==4.55.2
+sentencepiece==0.2.1
+protobuf==6.33.5
 
 # Trainer 依赖 accelerate，evaluate 的 accuracy 指标依赖 scikit-learn。
-accelerate>=1.0,<2
-evaluate>=0.4,<0.5
-scikit-learn>=1.2,<2
+accelerate==1.12.0
+evaluate==0.4.6
+scikit-learn==1.7.2

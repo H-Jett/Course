@@ -261,6 +261,7 @@ def main():
         warmup_steps=500,
         max_steps=4000,
         gradient_checkpointing=True,
+        gradient_checkpointing_kwargs={"use_reentrant": False},
         fp16=True,
         eval_strategy="steps",
         per_device_eval_batch_size=2,

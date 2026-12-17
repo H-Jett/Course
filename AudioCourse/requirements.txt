@@ -1,4 +1,4 @@
-# 以下版本取自当前 Python 3.12.3 环境。
+# 已有依赖版本取自当前 Python 3.12.3 环境；unit7 新增依赖按脚本接口选择版本。
 # 安装命令：python -m pip install -r requirements.txt
 # unit4、unit5、unit6 启用了 fp16，需要支持 FP16 的 GPU 和匹配的 PyTorch 构建。
 # 训练结果默认保存到本地，不需要 Hugging Face 仓库写权限。
@@ -32,3 +32,20 @@ speechbrain==1.1.2
 tensorboard==2.20.0
 ipython==9.7.0
 tqdm==4.67.1
+
+# unit7 语音助手的 HF 认证与 HTTP 请求。
+huggingface-hub==0.36.0
+requests==2.32.5
+
+# unit7 语音翻译界面使用 Gradio 3.x 的 gr.Audio(source=...) 接口。
+gradio==3.50.2
+
+# unit7 会议转录的说话人分离与 ASR 组合；3.4.0 限制 pyannote 子依赖，兼容 NumPy 1.x。
+# 不升级到 pyannote.audio 4.x，以免替换当前定制的 torch/torchaudio。
+pyannote.audio==3.4.0
+speechbox==0.2.1
+
+# 系统依赖：ffmpeg 可执行文件需在 PATH 中（麦克风采集和音频解码），pip 包不能替代。
+# 代码兼容性待处理：transformers 4.55.2 已无 HfAgent；
+# pyannote.audio 3.x 使用的旧 TorchAudio I/O 接口已在当前 torchaudio 2.9 中移除。
+# 补齐依赖不等于这些旧教程接口已完成适配。

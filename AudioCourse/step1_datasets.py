@@ -1,9 +1,12 @@
 from pathlib import Path
+import numpy as np
 from datasets import load_dataset, Audio
 import librosa
 import matplotlib.pyplot as plt
 import librosa.display
 from transformers import WhisperFeatureExtractor
+
+OUTPUTS_DIR = Path(__file__).resolve().parent / "outputs"
 
 def plot_waveform(example):
     ## 查看数据集
@@ -15,10 +18,12 @@ def plot_waveform(example):
     sampling_rate = example["audio"]["sampling_rate"]
     plt.figure().set_figwidth(12)
     librosa.display.waveshow(array, sr=sampling_rate)
-    plt.savefig(Path(__file__).with_name("waveform.png"), dpi=150, bbox_inches="tight")
+    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+    plt.savefig(OUTPUTS_DIR / "step1_waveform.png", dpi=150, bbox_inches="tight")
     plt.close()
 
 def resample(minds):
+    feature_extractor = WhisperFeatureExtractor.from_pretrained("openai/whisper-small")
     ## 重采样 将采样率设置为 16kHz
     minds = minds.cast_column("audio", Audio(sampling_rate=16_000))
     print(minds[0])
@@ -67,6 +72,9 @@ def resample(minds):
         hop_length=feature_extractor.hop_length,
     )
     plt.colorbar()
+    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+    plt.savefig(OUTPUTS_DIR / "step1_mel_spectrogram.png", dpi=150, bbox_inches="tight")
+    plt.close()
     return minds
 
 if __name__ == "__main__":

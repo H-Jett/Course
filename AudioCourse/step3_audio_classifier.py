@@ -1,5 +1,6 @@
 import evaluate
 import numpy as np
+from pathlib import Path
 from datasets import load_dataset
 from datasets import Audio
 from transformers import Trainer
@@ -7,6 +8,8 @@ from transformers import AutoFeatureExtractor
 from transformers import AutoModelForAudioClassification
 from transformers import TrainingArguments
 from transformers import Trainer
+
+OUTPUTS_DIR = Path(__file__).resolve().parent / "outputs"
 
 
 def process_dataset(feature_extractor):
@@ -60,12 +63,13 @@ def train(gtzan_encoded, feature_extractor, label2id, id2label, num_labels):
     )
 
     model_name = model_id.split("/")[-1]
-    batch_size = 128
+    batch_size = 16
     gradient_accumulation_steps = 1
     num_train_epochs = 10
 
     training_args = TrainingArguments(
-        f"{model_name}-finetuned-gtzan",
+        output_dir=str(OUTPUTS_DIR / f"step3_{model_name}-finetuned-gtzan"),
+        logging_dir=str(OUTPUTS_DIR / "logs" / "step3"),
         eval_strategy="epoch",
         save_strategy="epoch",
         learning_rate=5e-5,
@@ -99,6 +103,14 @@ def train(gtzan_encoded, feature_extractor, label2id, id2label, num_labels):
     trainer.train()
     trainer.save_model()
 
+import os
+os.environ.update({
+    "CUDA_VISIBLE_DEVICES": "0",
+    "WORLD_SIZE": "1",
+    "RANK": "0",
+    "LOCAL_RANK": "-1",
+    "LOCAL_WORLD_SIZE": "1",
+})
 
 if __name__ == "__main__":
     model_id = "ntu-spml/distilhubert"
@@ -107,3 +119,7 @@ if __name__ == "__main__":
     )
     gtzan_encoded, label2id, id2label, num_labels = process_dataset(feature_extractor)
     train(gtzan_encoded, feature_extractor, label2id, id2label, num_labels)
+
+# 训练结果
+#  {'eval_loss': 0.620745837688446, 'eval_accuracy': 0.85, 'eval_runtime': 28.0481, 'eval_samples_per_second': 3.565, 'eval_steps_per_second': 0.25, 'epoch': 10.0}
+# {'train_runtime': 2879.1247, 'train_samples_per_second': 3.122, 'train_steps_per_second': 0.198, 'train_loss': 1.0234064658482869, 'epoch': 10.0}

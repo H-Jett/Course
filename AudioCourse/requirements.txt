@@ -1,6 +1,6 @@
 # 以下版本取自当前 Python 3.12.3 环境。
 # 安装命令：python -m pip install -r requirements.txt
-# step3 启用了 fp16，需要支持 FP16 的 GPU 和匹配的 PyTorch 构建。
+# step3、step4、step5 启用了 fp16，需要支持 FP16 的 GPU 和匹配的 PyTorch 构建。
 # 训练结果默认保存到本地，不需要 Hugging Face 仓库写权限。
 
 # 音频读取、重采样与绘图。datasets 3.x 使用 SoundFile 和 librosa 解码音频。
@@ -13,11 +13,22 @@ matplotlib==3.10.7
 # 分类、识别与合成。MusicGen 的 T5 分词器用到 SentencePiece。
 # torch 为 NVIDIA 定制构建，其他环境安装此版本需要对应的安装源或 wheel。
 torch==2.10.0a0+b558c986e8.nv25.11
+# torchaudio 针对此 NVIDIA PyTorch 从 v2.9.1 源码编译，wheel 放在 outputs/dependencies/wheels。
+# 新环境需先用同一 PyTorch 编译此 wheel；不要直接安装会替换 torch 的官方二进制包。
+--find-links ./outputs/dependencies/wheels
+torchaudio==2.9.1+nv25.11
 transformers==4.55.2
 sentencepiece==0.2.1
 protobuf==6.33.5
 
-# Trainer 依赖 accelerate，evaluate 的 accuracy 指标依赖 scikit-learn。
+# Trainer 依赖 accelerate；accuracy 指标依赖 scikit-learn，WER 指标依赖 jiwer。
 accelerate==1.12.0
 evaluate==0.4.6
 scikit-learn==1.7.2
+jiwer==4.0.0
+
+# step5 说话人 embedding、TensorBoard 训练日志与 Notebook 音频播放。
+speechbrain==1.1.2
+tensorboard==2.20.0
+ipython==9.7.0
+tqdm==4.67.1

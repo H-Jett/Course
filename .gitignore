@@ -1,2 +1,5 @@
 __pycache__/
 *.pyc
+
+# AudioCourse 训练模型、日志、图片和其他生成产物。
+/AudioCourse/outputs/

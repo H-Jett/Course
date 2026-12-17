@@ -1,6 +1,6 @@
 # 以下版本取自当前 Python 3.12.3 环境。
 # 安装命令：python -m pip install -r requirements.txt
-# step3、step4、step5 启用了 fp16，需要支持 FP16 的 GPU 和匹配的 PyTorch 构建。
+# unit4、unit5、unit6 启用了 fp16，需要支持 FP16 的 GPU 和匹配的 PyTorch 构建。
 # 训练结果默认保存到本地，不需要 Hugging Face 仓库写权限。
 
 # 音频读取、重采样与绘图。datasets 3.x 使用 SoundFile 和 librosa 解码音频。
@@ -27,7 +27,7 @@ evaluate==0.4.6
 scikit-learn==1.7.2
 jiwer==4.0.0
 
-# step5 说话人 embedding、TensorBoard 训练日志与 Notebook 音频播放。
+# unit6 说话人 embedding、TensorBoard 训练日志与 Notebook 音频播放。
 speechbrain==1.1.2
 tensorboard==2.20.0
 ipython==9.7.0

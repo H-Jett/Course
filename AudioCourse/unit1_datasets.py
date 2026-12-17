@@ -19,7 +19,7 @@ def plot_waveform(example):
     plt.figure().set_figwidth(12)
     librosa.display.waveshow(array, sr=sampling_rate)
     OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
-    plt.savefig(OUTPUTS_DIR / "step1_waveform.png", dpi=150, bbox_inches="tight")
+    plt.savefig(OUTPUTS_DIR / "unit1_waveform.png", dpi=150, bbox_inches="tight")
     plt.close()
 
 def resample(minds):
@@ -73,7 +73,7 @@ def resample(minds):
     )
     plt.colorbar()
     OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
-    plt.savefig(OUTPUTS_DIR / "step1_mel_spectrogram.png", dpi=150, bbox_inches="tight")
+    plt.savefig(OUTPUTS_DIR / "unit1_mel_spectrogram.png", dpi=150, bbox_inches="tight")
     plt.close()
     return minds
 

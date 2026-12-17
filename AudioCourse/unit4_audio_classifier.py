@@ -68,8 +68,8 @@ def train(gtzan_encoded, feature_extractor, label2id, id2label, num_labels):
     num_train_epochs = 10
 
     training_args = TrainingArguments(
-        output_dir=str(OUTPUTS_DIR / f"step3_{model_name}-finetuned-gtzan"),
-        logging_dir=str(OUTPUTS_DIR / "logs" / "step3"),
+        output_dir=str(OUTPUTS_DIR / f"unit4_{model_name}-finetuned-gtzan"),
+        logging_dir=str(OUTPUTS_DIR / "logs" / "unit4"),
         eval_strategy="epoch",
         save_strategy="epoch",
         learning_rate=5e-5,

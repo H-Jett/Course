@@ -32,7 +32,7 @@ from datasets import load_dataset, Audio
 from transformers import Seq2SeqTrainingArguments, SpeechT5ForTextToSpeech, Seq2SeqTrainer, SpeechT5HifiGan, SpeechT5Processor
 
 OUTPUTS_DIR = Path(__file__).resolve().parent / "outputs"
-MODEL_DIR = OUTPUTS_DIR / "step5_speecht5_finetuned_voxpopuli_nl"
+MODEL_DIR = OUTPUTS_DIR / "unit6_speecht5_finetuned_voxpopuli_nl"
 
 
 def prepare_dataset(example, processor, speaker_model):
@@ -112,7 +112,7 @@ def process_dataset(processor):
     plt.hist(speaker_counts.values(), bins=20)
     plt.ylabel("Speakers")
     plt.xlabel("Examples")
-    plt.savefig(OUTPUTS_DIR / "step5_speaker_distribution.png", dpi=150, bbox_inches="tight")
+    plt.savefig(OUTPUTS_DIR / "unit6_speaker_distribution.png", dpi=150, bbox_inches="tight")
     plt.close()
 
     def select_speaker(speaker_id):
@@ -128,7 +128,7 @@ def process_dataset(processor):
     speaker_model = EncoderClassifier.from_hparams(
         source=spk_model_name,
         run_opts={"device": device},
-        savedir=str(OUTPUTS_DIR / "step5_speaker_models" / spk_model_name.split("/")[-1]),
+        savedir=str(OUTPUTS_DIR / "unit6_speaker_models" / spk_model_name.split("/")[-1]),
         fetch_config=FetchConfig(huggingface_cache_dir=str(CACHE_DIRS["HF_HUB_CACHE"])),
     )
 
@@ -140,7 +140,7 @@ def process_dataset(processor):
 
     plt.figure()
     plt.imshow(processed_example["labels"].T)
-    plt.savefig(OUTPUTS_DIR / "step5_mel_spectrogram.png", dpi=150, bbox_inches="tight")
+    plt.savefig(OUTPUTS_DIR / "unit6_mel_spectrogram.png", dpi=150, bbox_inches="tight")
     plt.close()
 
     dataset = dataset.map(prepare_example, remove_columns=dataset.column_names)
@@ -217,7 +217,7 @@ def infer(processor, dataset):
 
     OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
     waveform = speech.detach().cpu().numpy()
-    sf.write(OUTPUTS_DIR / "step5_generated_speech.wav", waveform, 16000)
+    sf.write(OUTPUTS_DIR / "unit6_generated_speech.wav", waveform, 16000)
     return IPythonAudio(waveform, rate=16000)
 
 
@@ -242,7 +242,7 @@ def main():
 
     training_args = Seq2SeqTrainingArguments(
         output_dir=str(MODEL_DIR),
-        logging_dir=str(OUTPUTS_DIR / "logs" / "step5"),
+        logging_dir=str(OUTPUTS_DIR / "logs" / "unit6"),
         per_device_train_batch_size=4,
         gradient_accumulation_steps=8,
         learning_rate=1e-5,

@@ -142,8 +142,8 @@ def train(common_voice, data_collator, processor):
     )
 
     training_args = Seq2SeqTrainingArguments(
-        output_dir=str(OUTPUTS_DIR / "step4_whisper-small-dv"),
-        logging_dir=str(OUTPUTS_DIR / "logs" / "step4"),
+        output_dir=str(OUTPUTS_DIR / "unit5_whisper-small-dv"),
+        logging_dir=str(OUTPUTS_DIR / "logs" / "unit5"),
         per_device_train_batch_size=16,
         gradient_accumulation_steps=1,  # increase by 2x for every 2x decrease in batch size
         learning_rate=1e-5,

@@ -61,7 +61,7 @@ def process(args):
     classifier = EncoderClassifier.from_hparams(
         source=args.speaker_embed,
         run_opts={"device": device},
-        savedir=str(OUTPUTS_DIR / "step5_speaker_models" / args.speaker_embed.split("/")[-1]),
+        savedir=str(OUTPUTS_DIR / "unit6_speaker_models" / args.speaker_embed.split("/")[-1]),
         fetch_config=FetchConfig(huggingface_cache_dir=str(CACHE_DIRS["HF_HUB_CACHE"])),
     )
     size_embed = spk_model[args.speaker_embed]
@@ -74,7 +74,7 @@ def process(args):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--arctic-root", "-i", required=True, type=str, help="LibriTTS root directory.")
-    parser.add_argument("--output-root", "-o", default=str(OUTPUTS_DIR / "step5_speaker_embeddings"), type=str, help="Output directory (default: outputs/step5_speaker_embeddings).")
+    parser.add_argument("--output-root", "-o", default=str(OUTPUTS_DIR / "unit6_speaker_embeddings"), type=str, help="Output directory (default: outputs/unit6_speaker_embeddings).")
     parser.add_argument("--speaker-embed", "-s", type=str, required=True, choices=["speechbrain/spkrec-xvect-voxceleb", "speechbrain/spkrec-ecapa-voxceleb"],
                         help="Pretrained model for extracting speaker emebdding.")
     parser.add_argument("--splits",  type=str, help="Split of four speakers seperate by comma.",
@@ -87,9 +87,9 @@ def main():
 
 if __name__ == "__main__":
     """
-    python utils/prep_cmu_arctic_spkemb.py \
+    python unit6_train_speaker_emb.py \
         -i /root/data/cmu_arctic/CMUARCTIC \
-        -o /volume/data/hjiang02/workspace/Course/AudioCourse/outputs/step5_speaker_embeddings \
+        -o /volume/data/hjiang02/workspace/Course/AudioCourse/outputs/unit6_speaker_embeddings \
         -s speechbrain/spkrec-xvect-voxceleb
     """
     main()

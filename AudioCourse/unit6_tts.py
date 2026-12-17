@@ -1,4 +1,5 @@
 import os
+import logging
 from pathlib import Path
 
 # Configure caches before third-party imports read their environment variables.
@@ -33,6 +34,35 @@ from transformers import Seq2SeqTrainingArguments, SpeechT5ForTextToSpeech, Seq2
 
 OUTPUTS_DIR = Path(__file__).resolve().parent / "outputs"
 MODEL_DIR = OUTPUTS_DIR / "unit6_speecht5_finetuned_voxpopuli_nl"
+logger = logging.getLogger(__name__)
+
+
+def filter_speakers(dataset):
+    # Some VoxPopuli exports omit speaker metadata. Embeddings only need audio.
+    if "speaker_id" not in dataset.column_names:
+        logger.warning(
+            "Dataset has no 'speaker_id' column; skipping speaker-count filtering "
+            "and the speaker distribution plot. Keeping all %d examples; "
+            "speaker embeddings will still be extracted from audio.",
+            len(dataset),
+        )
+        return dataset
+
+    speaker_counts = defaultdict(int)
+    for speaker_id in dataset["speaker_id"]:
+        speaker_counts[speaker_id] += 1
+
+    plt.figure()
+    plt.hist(speaker_counts.values(), bins=20)
+    plt.ylabel("Speakers")
+    plt.xlabel("Examples")
+    plt.savefig(OUTPUTS_DIR / "unit6_speaker_distribution.png", dpi=150, bbox_inches="tight")
+    plt.close()
+
+    def select_speaker(speaker_id):
+        return 100 <= speaker_counts[speaker_id] <= 400
+
+    return dataset.filter(select_speaker, input_columns=["speaker_id"])
 
 
 def prepare_dataset(example, processor, speaker_model):
@@ -101,25 +131,7 @@ def process_dataset(processor):
 
 
     dataset = dataset.map(cleanup_text)
-
-    speaker_counts = defaultdict(int)
-
-    for speaker_id in dataset["speaker_id"]:
-        speaker_counts[speaker_id] += 1
-
-
-    plt.figure()
-    plt.hist(speaker_counts.values(), bins=20)
-    plt.ylabel("Speakers")
-    plt.xlabel("Examples")
-    plt.savefig(OUTPUTS_DIR / "unit6_speaker_distribution.png", dpi=150, bbox_inches="tight")
-    plt.close()
-
-    def select_speaker(speaker_id):
-        return 100 <= speaker_counts[speaker_id] <= 400
-
-    dataset = dataset.filter(select_speaker, input_columns=["speaker_id"])
-    len(set(dataset["speaker_id"]))
+    dataset = filter_speakers(dataset)
 
 
     spk_model_name = "speechbrain/spkrec-xvect-voxceleb"

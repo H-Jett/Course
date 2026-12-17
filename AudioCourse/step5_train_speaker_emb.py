@@ -1,10 +1,27 @@
 import os
+from pathlib import Path
+
+# Configure caches before third-party imports read their environment variables.
+CACHE_ROOT = Path("/volume/data/hjiang02/.cache/audio-course")
+CACHE_DIRS = {
+    "HF_HOME": CACHE_ROOT / "huggingface",
+    "HF_HUB_CACHE": CACHE_ROOT / "huggingface" / "hub",
+    "HF_DATASETS_CACHE": CACHE_ROOT / "huggingface" / "datasets",
+    "HF_XET_CACHE": CACHE_ROOT / "huggingface" / "xet",
+    "XDG_CACHE_HOME": CACHE_ROOT,
+    "TORCH_HOME": CACHE_ROOT / "torch",
+    "TMPDIR": CACHE_ROOT / "tmp",
+}
+for cache_name, cache_path in CACHE_DIRS.items():
+    cache_path.mkdir(parents=True, exist_ok=True)
+    os.environ[cache_name] = str(cache_path)
+
 import glob
 import numpy
 import argparse
-from pathlib import Path
 import soundfile as sf
 from speechbrain.inference.classifiers import EncoderClassifier
+from speechbrain.utils.fetching import FetchConfig
 import torch
 from tqdm import tqdm
 import torch.nn.functional as F
@@ -45,6 +62,7 @@ def process(args):
         source=args.speaker_embed,
         run_opts={"device": device},
         savedir=str(OUTPUTS_DIR / "step5_speaker_models" / args.speaker_embed.split("/")[-1]),
+        fetch_config=FetchConfig(huggingface_cache_dir=str(CACHE_DIRS["HF_HUB_CACHE"])),
     )
     size_embed = spk_model[args.speaker_embed]
     for utt_i in tqdm(wavlst, total=len(wavlst), desc="Extract"):

@@ -1,5 +1,21 @@
 import os
 from pathlib import Path
+
+# Configure caches before third-party imports read their environment variables.
+CACHE_ROOT = Path("/volume/data/hjiang02/.cache/audio-course")
+CACHE_DIRS = {
+    "HF_HOME": CACHE_ROOT / "huggingface",
+    "HF_HUB_CACHE": CACHE_ROOT / "huggingface" / "hub",
+    "HF_DATASETS_CACHE": CACHE_ROOT / "huggingface" / "datasets",
+    "HF_XET_CACHE": CACHE_ROOT / "huggingface" / "xet",
+    "XDG_CACHE_HOME": CACHE_ROOT,
+    "TORCH_HOME": CACHE_ROOT / "torch",
+    "TMPDIR": CACHE_ROOT / "tmp",
+}
+for cache_name, cache_path in CACHE_DIRS.items():
+    cache_path.mkdir(parents=True, exist_ok=True)
+    os.environ[cache_name] = str(cache_path)
+
 import numpy as np
 import torch
 import matplotlib.pyplot as plt
@@ -11,6 +27,7 @@ from functools import partial
 from collections import defaultdict
 from IPython.display import Audio as IPythonAudio
 from speechbrain.inference.classifiers import EncoderClassifier
+from speechbrain.utils.fetching import FetchConfig
 from datasets import load_dataset, Audio
 from transformers import Seq2SeqTrainingArguments, SpeechT5ForTextToSpeech, Seq2SeqTrainer, SpeechT5HifiGan, SpeechT5Processor
 
@@ -39,7 +56,10 @@ def prepare_dataset(example, processor, speaker_model):
 
 def process_dataset(processor):
     OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
-    dataset = load_dataset("qmeeus/voxpopuli", "nl", split="train")
+    dataset = load_dataset(
+        "qmeeus/voxpopuli", "nl", split="train",
+        cache_dir=str(CACHE_DIRS["HF_DATASETS_CACHE"]),
+    )
     dataset = dataset.cast_column("audio", Audio(sampling_rate=16000))
 
     tokenizer = processor.tokenizer
@@ -109,6 +129,7 @@ def process_dataset(processor):
         source=spk_model_name,
         run_opts={"device": device},
         savedir=str(OUTPUTS_DIR / "step5_speaker_models" / spk_model_name.split("/")[-1]),
+        fetch_config=FetchConfig(huggingface_cache_dir=str(CACHE_DIRS["HF_HUB_CACHE"])),
     )
 
     prepare_example = partial(prepare_dataset, processor=processor, speaker_model=speaker_model)
@@ -189,7 +210,9 @@ def infer(processor, dataset):
     text = "hallo allemaal, ik praat nederlands. groetjes aan iedereen!"
     inputs = processor(text=text, return_tensors="pt")
 
-    vocoder = SpeechT5HifiGan.from_pretrained("microsoft/speecht5_hifigan")
+    vocoder = SpeechT5HifiGan.from_pretrained(
+        "microsoft/speecht5_hifigan", cache_dir=str(CACHE_DIRS["HF_HUB_CACHE"]),
+    )
     speech = model.generate_speech(inputs["input_ids"], speaker_embeddings, vocoder=vocoder)
 
     OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -200,10 +223,14 @@ def infer(processor, dataset):
 
 def main():
     checkpoint = "microsoft/speecht5_tts"
-    processor = SpeechT5Processor.from_pretrained(checkpoint)
+    processor = SpeechT5Processor.from_pretrained(
+        checkpoint, cache_dir=str(CACHE_DIRS["HF_HUB_CACHE"]),
+    )
 
     dataset = process_dataset(processor)
-    model = SpeechT5ForTextToSpeech.from_pretrained(checkpoint)
+    model = SpeechT5ForTextToSpeech.from_pretrained(
+        checkpoint, cache_dir=str(CACHE_DIRS["HF_HUB_CACHE"]),
+    )
     data_collator = TTSDataCollatorWithPadding(
         processor=processor, reduction_factor=model.config.reduction_factor
     )

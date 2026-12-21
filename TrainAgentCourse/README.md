@@ -2,7 +2,7 @@
 
 [Hugging Face Training Agents Course](https://huggingface.co/learn/training-agents-course/unit0/introduction) 用编程任务演示如何评估和训练 Agent。先在 MBPP 测试集上测基线，再收集教师模型的解题轨迹做监督微调（SFT），最后用同一套评估脚本比较训练前后的表现。
 
-见 [实验报告](report.md)，其中记录了 Unit 1 的 MBPP 基线、Unit 2 两组教师轨迹、训练参数和微调前后的对照结果。
+见 [实验报告](reports/sft_exp.md)，其中记录了 Unit 1 的 MBPP 基线、Unit 2 两组教师轨迹、训练参数和微调前后的对照结果。
 
 ## 脚本与官方教程
 

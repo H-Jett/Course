@@ -111,7 +111,13 @@ def start_local_env(max_sessions: int, port: int = 8001) -> tuple[str, subproces
     Each of the 4 uvicorn workers has its own session limit, and connections don't spread evenly
     across them, so each one gets room for all `max_sessions`.
     """
+    import socket
     import urllib.request
+
+    # Don't mistake a previous run's /health response for our new server.
+    with socket.socket() as probe:
+        if probe.connect_ex(("127.0.0.1", port)) == 0:
+            raise RuntimeError(f"OpenEnv port {port} is already in use")
 
     script = Path(__file__).resolve()
     cmd = [
@@ -123,15 +129,23 @@ def start_local_env(max_sessions: int, port: int = 8001) -> tuple[str, subproces
     env = {**env_without_secrets(), "MAX_CONCURRENT_ENVS": str(max_sessions)}
     server = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
     url = f"http://127.0.0.1:{port}"
-    for _ in range(60):
-        time.sleep(1)
-        try:
-            urllib.request.urlopen(f"{url}/health", timeout=2)
-            print(f"[env] local coding environment running at {url}", flush=True)
-            return url, server
-        except Exception:
-            continue
-    raise RuntimeError("the local coding environment server never came up")
+    try:
+        for _ in range(60):
+            time.sleep(1)
+            if server.poll() is not None:
+                raise RuntimeError(f"OpenEnv exited during startup on port {port}")
+            try:
+                with urllib.request.urlopen(f"{url}/health", timeout=2):
+                    print(f"[env] local coding environment running at {url}", flush=True)
+                    return url, server
+            except OSError:
+                continue
+        raise RuntimeError("the local coding environment server never came up")
+    except BaseException:
+        if server.poll() is None:
+            server.terminate()
+            server.wait(timeout=60)
+        raise
 
 
 def parse_args() -> argparse.Namespace:
@@ -253,8 +267,18 @@ def redact(messages: list[dict]) -> list[dict]:
 
 def main() -> None:
     args = parse_args()
+    env_server = None
     if args.env_url == "local":
-        args.env_url, _env_server = start_local_env(max_sessions=args.concurrency)
+        args.env_url, env_server = start_local_env(max_sessions=args.concurrency)
+    try:
+        collect(args)
+    finally:
+        if env_server is not None and env_server.poll() is None:
+            env_server.terminate()
+            env_server.wait(timeout=60)
+
+
+def collect(args: argparse.Namespace) -> None:
     problems = load_problems(args.num_problems)
     jobs = [p for p in problems for _ in range(args.samples_per_problem)]
 

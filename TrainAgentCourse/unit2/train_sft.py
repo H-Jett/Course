@@ -1,8 +1,8 @@
 # /// script
 # dependencies = [
 #     "trl==1.19.0",
-#     "transformers==5.25.1",
-#     "torch==2.15.0",
+#     "transformers==5.23.0",
+#     "torch==2.13.0",
 #     "datasets==5.2.0",
 #     "trackio==0.46.0",
 #     "peft==0.22.0",

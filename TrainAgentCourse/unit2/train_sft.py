@@ -11,29 +11,29 @@
 
 """
 Unit 2: supervised fine-tuning on agent traces. Trains the student on the teacher's traces
-collected by `generate_traces.py`, with the loss only on the assistant turns (the model's own
+collected by either trace script, with the loss only on the assistant turns (the model's own
 text and tool calls). The tool results stay in the sequence as context but don't count.
 
-hf jobs uv run \
-  --flavor a100-large \
-  --timeout 1h \
-  -s HF_TOKEN \
-  scripts/unit2/train_sft.py \
-  --dataset <you>/mbpp-teacher-traces \
-  --push-to <you>/qwen3-1.7b-sft \
-  --trackio-space-id <you>/training-agents-course-trackio
+python unit2/train_sft.py --dataset outputs/unit2/<trace-file>.jsonl
 """
 
 import argparse
+import json
+from datetime import datetime
+from pathlib import Path
 
 from datasets import load_dataset
 from trl import SFTConfig, SFTTrainer
 
 
+OUTPUTS_DIR = Path(__file__).resolve().parents[1] / "outputs"
+RUN_NAME = datetime.now().strftime("train_sft_%Y%m%d_%H%M%S_%f")
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="SFT on teacher agent traces.")
     parser.add_argument("--model", type=str, default="Qwen/Qwen3-1.7B")
-    parser.add_argument("--dataset", type=str, required=True)
+    parser.add_argument("--dataset", required=True, help="Local JSONL trace file or Hugging Face dataset ID.")
     parser.add_argument("--epochs", type=float, default=2)
     parser.add_argument("--learning-rate", type=float, default=None, help="Defaults to 1e-5, or 1e-4 with --lora.")
     parser.add_argument("--lora", action="store_true", help="Train a LoRA adapter (r=16, all linear layers) and push the merged model.")
@@ -49,8 +49,6 @@ def make_servable_by_vllm(repo_id: str, base_model: str) -> None:
     Copies the base model's tokenizer files (training doesn't change them) and a top-level
     `rope_theta` next to `rope_parameters` in the config.
     """
-    import json
-
     from huggingface_hub import HfApi, hf_hub_download
 
     api = HfApi()
@@ -73,7 +71,12 @@ def main() -> None:
     args = parse_args()
     if args.learning_rate is None:
         args.learning_rate = 1e-4 if args.lora else 1e-5
-    dataset = load_dataset(args.dataset, split="train").select_columns(["messages", "tools"])
+    path = Path(args.dataset).expanduser()
+    if path.suffix.lower() == ".jsonl" or path.is_file():
+        dataset = load_dataset("json", data_files=str(path), split="train")
+    else:
+        dataset = load_dataset(args.dataset, split="train")
+    dataset = dataset.select_columns(["messages", "tools"])
     # Render the traces with thinking off, as the agent runs at evaluation. The prompt then ends
     # with the empty thinking block, so it stays out of the loss like the rest of the prompt.
     dataset = dataset.map(lambda _: {"chat_template_kwargs": {"enable_thinking": False}})
@@ -90,7 +93,7 @@ def main() -> None:
         train_dataset=dataset,
         peft_config=peft_config,
         args=SFTConfig(
-            output_dir=args.model.split("/")[-1].lower() + "-sft",
+            output_dir=str(OUTPUTS_DIR / "unit2" / f"{RUN_NAME}_{Path(args.model).name}"),
             assistant_only_loss=True,
             num_train_epochs=args.epochs,
             learning_rate=args.learning_rate,
@@ -110,6 +113,13 @@ def main() -> None:
         ),
     )
     trainer.train()
+    if args.lora or not args.push_to:  # Full-model push_to_hub already saves locally.
+        trainer.save_model()
+    if trainer.is_world_process_zero():
+        log = OUTPUTS_DIR / "logs" / f"unit2_{RUN_NAME}_{Path(args.model).name}_metrics.json"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(json.dumps(trainer.state.log_history, indent=2), encoding="utf-8")
+        print(f"[sft] model: {trainer.args.output_dir}, metrics: {log}", flush=True)
     if args.push_to and args.lora:
         # Merge the adapter into the base weights, so the evaluation can serve the model with vLLM as is.
         merged = trainer.model.merge_and_unload()

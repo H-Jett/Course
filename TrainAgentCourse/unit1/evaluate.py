@@ -267,7 +267,10 @@ def _server_ready(client: OpenAI) -> bool:
 
 
 def evaluate_model(model: str, problems: list, args: argparse.Namespace) -> list[float]:
-    cmd = ["vllm", "serve", model, "--port", "8000", "--enable-auto-tool-choice", "--tool-call-parser", args.tool_call_parser]
+    cmd = [
+        sys.executable, "-m", "vllm.entrypoints.cli.main", "serve", model,
+        "--port", "8000", "--enable-auto-tool-choice", "--tool-call-parser", args.tool_call_parser,
+    ]
     if args.max_model_len:
         cmd += ["--max-model-len", str(args.max_model_len)]
     if args.enable_thinking:

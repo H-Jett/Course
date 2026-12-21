@@ -40,6 +40,7 @@ import random
 import re
 import statistics
 import subprocess
+import sys
 import time
 from itertools import combinations
 
@@ -112,7 +113,10 @@ def _server_ready(client: OpenAI) -> bool:
 
 
 def evaluate_model(model: str, problems: list, args: argparse.Namespace) -> list[float]:
-    cmd = ["vllm", "serve", model, "--port", "8000", "--max-model-len", str(args.max_model_len)]
+    cmd = [
+        sys.executable, "-m", "vllm.entrypoints.cli.main", "serve", model,
+        "--port", "8000", "--max-model-len", str(args.max_model_len),
+    ]
     # Checkpoints saved with transformers v5 write a tokenizer config that older versions
     # (the one vLLM installs) can't read. Training doesn't change the tokenizer, so the base
     # model's tokenizer works for them.

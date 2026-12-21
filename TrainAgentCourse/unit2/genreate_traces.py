@@ -265,7 +265,10 @@ def main() -> None:
 
     # FlashInfer's sampler and DeepGEMM need CUDA tooling the default HF Jobs image doesn't ship.
     env = {**os.environ, "VLLM_USE_FLASHINFER_SAMPLER": "0", "VLLM_USE_DEEP_GEMM": "0"}
-    cmd = ["vllm", "serve", args.teacher, "--port", "8000", "--enable-auto-tool-choice", "--tool-call-parser", "hermes"]
+    cmd = [
+        sys.executable, "-m", "vllm.entrypoints.cli.main", "serve", args.teacher,
+        "--port", "8000", "--enable-auto-tool-choice", "--tool-call-parser", "hermes",
+    ]
     server_log = open("vllm_server.log", "w")
     server = subprocess.Popen(cmd, stdout=server_log, stderr=subprocess.STDOUT, env=env)
     client = OpenAI(base_url="http://localhost:8000/v1", api_key="none")

@@ -13,14 +13,13 @@ Run from TrainAgentCourse, with OPENAI_API_KEY set in the environment:
 
     uv run unit2/generate_traces_openai.py \
       --teacher gpt-5.4 --num-problems 2 --samples-per-problem 1 \
-      --concurrency 2 --output mbpp-openai-smoke.jsonl
+      --concurrency 2
 
 With a ChatGPT subscription already signed in through `codex login`:
 
     uv run unit2/generate_traces_openai.py \
       --auth-mode codex --teacher gpt-6.3-astra \
-      --num-problems 1 --samples-per-problem 1 --concurrency 1 \
-      --output mbpp-codex-smoke.jsonl
+      --num-problems 1 --samples-per-problem 1 --concurrency 1
 
 API-key mode uses Chat Completions. Codex mode uses the subscription's streaming
 Responses endpoint, which may change independently of the public API. It reads
@@ -89,7 +88,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--reasoning-effort", choices=["none", "minimal", "low", "medium", "high", "xhigh"], default=None)
     parser.add_argument("--timeout", type=positive_int, default=300, help="API request timeout in seconds.")
     parser.add_argument("--max-retries", type=int, default=3, help="SDK retries for transient errors and rate limits.")
-    parser.add_argument("--output", type=Path, default=Path("mbpp-openai-traces.jsonl"), help="JSONL filename suffix under outputs/unit2 (prefixed with the run name).")
+    parser.add_argument(
+        "--output", type=Path, default=Path("traces.jsonl"),
+        help="Filename suffix after the run name and teacher name in outputs/unit2 (default: %(default)s).",
+    )
     parser.add_argument("--push-to", default=None, help="Optional private Hugging Face dataset repository.")
     parser.add_argument("--first-turn-only", action="store_true", help="Keep only the first teacher turn, regardless of test score (Unit 3 control).")
     args = parser.parse_args()

@@ -42,4 +42,4 @@ python unit1/evaluate.py --models Qwen/Qwen3-1.7B "outputs/unit2/<模型目录�
 
 默认的 `--auth-mode api` 通过 `OPENAI_API_KEY` 调用 Chat Completions。`--auth-mode codex` 复用已有的 Codex 登录，通过流式 Responses 接口收取结果。该接口可能随订阅服务更新。两种模式都需要运行代码的环境，默认在本地启动，也可用 `--env-url` 指向已有服务。
 
-轨迹默认写入 `outputs/unit2/generate_traces_openai_<时间戳>_<教师模型名>_mbpp-openai-traces.jsonl`。`--output` 只取文件名作为后缀。可将完整文件路径直接传给 `train_sft.py --dataset`。
+两个采集脚本默认都将轨迹写入 `outputs/unit2/<脚本名>_<时间戳>_<教师模型名>_traces.jsonl`。OpenAI 版保留 `generate_traces_openai` 前缀，指定 `--output` 时会用传入路径的文件名替换 `traces.jsonl`。可将完整文件路径直接传给 `train_sft.py --dataset`。

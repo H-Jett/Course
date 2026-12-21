@@ -157,6 +157,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--temperature", type=float, default=1.0)
     parser.add_argument("--max-turns", type=int, default=6)
     parser.add_argument("--max-tokens", type=int, default=2048)
+    parser.add_argument("--max-model-len", type=int, default=16384, help="vLLM context length including prompt and generated tokens.")
     parser.add_argument("--concurrency", type=int, default=16)
     parser.add_argument("--push-to", type=str, default=None, help="Private Hub dataset to push the traces to.")
     parser.add_argument(
@@ -286,6 +287,7 @@ def collect(args: argparse.Namespace) -> None:
     env = {**os.environ, "VLLM_USE_FLASHINFER_SAMPLER": "0", "VLLM_USE_DEEP_GEMM": "0"}
     cmd = [
         sys.executable, "-m", "vllm.entrypoints.cli.main", "serve", args.teacher,
+        "--max-model-len", str(args.max_model_len),
         "--port", "8000", "--enable-auto-tool-choice", "--tool-call-parser", "hermes",
     ]
     teacher_name = Path(args.teacher).name

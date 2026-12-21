@@ -33,6 +33,7 @@ messages, tool calls and tool results are distilled, not private reasoning.
 """
 
 import argparse
+from datetime import datetime
 import concurrent.futures
 import json
 import os
@@ -52,6 +53,10 @@ from genreate_traces import (
     start_local_env,
     to_sft_messages,
 )
+
+OUTPUTS_DIR = Path(__file__).resolve().parents[1] / "outputs"
+RUN_NAME = datetime.now().strftime("generate_traces_openai_%Y%m%d_%H%M%S_%f")
+
 
 CODEX_BASE_URL = "https://chatgpt.com/backend-api/codex"
 
@@ -84,7 +89,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--reasoning-effort", choices=["none", "minimal", "low", "medium", "high", "xhigh"], default=None)
     parser.add_argument("--timeout", type=positive_int, default=300, help="API request timeout in seconds.")
     parser.add_argument("--max-retries", type=int, default=3, help="SDK retries for transient errors and rate limits.")
-    parser.add_argument("--output", type=Path, default=Path("mbpp-openai-traces.jsonl"), help="New JSONL file; existing files are never overwritten.")
+    parser.add_argument("--output", type=Path, default=Path("mbpp-openai-traces.jsonl"), help="JSONL filename suffix under outputs/unit2 (prefixed with the run name).")
     parser.add_argument("--push-to", default=None, help="Optional private Hugging Face dataset repository.")
     parser.add_argument("--first-turn-only", action="store_true", help="Keep only the first teacher turn, regardless of test score (Unit 3 control).")
     args = parser.parse_args()
@@ -101,6 +106,7 @@ def parse_args() -> argparse.Namespace:
             parser.error("Codex login file not found; run codex login first")
     elif args.max_tokens is None:
         args.max_tokens = 4096
+    args.output = OUTPUTS_DIR / "unit2" / f"{RUN_NAME}_{Path(args.teacher).name}_{args.output.name}"
     if args.output.exists():
         parser.error(f"output file already exists: {args.output}; choose a new --output path")
     return args

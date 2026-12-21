@@ -20,17 +20,12 @@ with `messages` and `tools` columns, the format TRL's SFTTrainer expects for too
 Training problems come from MBPP's `full` train and validation splits, which don't overlap with
 the `sanitized` test split the course evaluates on.
 
-hf jobs uv run \
-  --flavor h200 \
-  --timeout 1h \
-  -s HF_TOKEN \
-  scripts/unit2/generate_traces.py \
-  --teacher Qwen/Qwen3-32B \
-  --samples-per-problem 4 \
-  --push-to <you>/mbpp-teacher-traces
+python unit2/genreate_traces.py --teacher Qwen/Qwen3-32B --samples-per-problem 4
 """
 
 import argparse
+from datetime import datetime
+from pathlib import Path
 import re
 import concurrent.futures
 import json
@@ -43,6 +38,10 @@ from datasets import Dataset, concatenate_datasets, load_dataset
 from openai import OpenAI
 
 from coding_env import CodeAction, CodingEnv
+
+OUTPUTS_DIR = Path(__file__).resolve().parents[1] / "outputs"
+RUN_NAME = datetime.now().strftime("genreate_traces_%Y%m%d_%H%M%S_%f")
+
 
 TASK_TEMPLATE = """You are an expert Python programmer solving a task inside a live Python session.
 
@@ -85,25 +84,23 @@ def env_without_secrets() -> dict[str, str]:
 # collections...) and json. Some MBPP tasks also need heapq, bisect, operator and cmath, so the
 # server runs this app: the same environment with those four modules authorized, and the
 # session limit read from MAX_CONCURRENT_ENVS.
-CODING_ENV_APP = """
-import functools
-import os
+def create_coding_env():
+    from functools import partial
 
-from coding_env.models import CodeAction, CodeObservation, CodeState
-from coding_env.server.python_codeact_env import PythonCodeActEnv
-from coding_env.server.python_executor import set_non_dumpable
-from openenv.core.env_server import create_app
+    from coding_env.models import CodeObservation, CodeState
+    from coding_env.server.python_codeact_env import PythonCodeActEnv
+    from coding_env.server.python_executor import set_non_dumpable
+    from openenv.core.env_server import create_app
 
-set_non_dumpable()
-app = create_app(
-    functools.partial(PythonCodeActEnv, additional_imports=["heapq", "bisect", "operator", "cmath"]),
-    CodeAction,
-    CodeObservation,
-    env_name="coding_env",
-    state_cls=CodeState,
-    max_concurrent_envs=int(os.environ["MAX_CONCURRENT_ENVS"]),
-)
-"""
+    set_non_dumpable()
+    return create_app(
+        partial(PythonCodeActEnv, additional_imports=["heapq", "bisect", "operator", "cmath"]),
+        CodeAction,
+        CodeObservation,
+        env_name="coding_env",
+        state_cls=CodeState,
+        max_concurrent_envs=int(os.environ["MAX_CONCURRENT_ENVS"]),
+    )
 
 
 def start_local_env(max_sessions: int, port: int = 8001) -> tuple[str, subprocess.Popen]:
@@ -114,14 +111,12 @@ def start_local_env(max_sessions: int, port: int = 8001) -> tuple[str, subproces
     Each of the 4 uvicorn workers has its own session limit, and connections don't spread evenly
     across them, so each one gets room for all `max_sessions`.
     """
-    import tempfile
     import urllib.request
 
-    app_dir = tempfile.mkdtemp(prefix="coding_env_app_")
-    with open(os.path.join(app_dir, "course_coding_env.py"), "w") as f:
-        f.write(CODING_ENV_APP)
+    script = Path(__file__).resolve()
     cmd = [
-        sys.executable, "-m", "uvicorn", "course_coding_env:app", "--app-dir", app_dir,
+        sys.executable, "-B", "-m", "uvicorn", f"{script.stem}:create_coding_env",
+        "--factory", "--app-dir", str(script.parent),
         "--host", "127.0.0.1", "--port", str(port), "--workers", "4",
     ]
     # The server runs model-written code, so it gets no tokens.
@@ -269,8 +264,11 @@ def main() -> None:
         sys.executable, "-m", "vllm.entrypoints.cli.main", "serve", args.teacher,
         "--port", "8000", "--enable-auto-tool-choice", "--tool-call-parser", "hermes",
     ]
-    server_log = open("vllm_server.log", "w")
-    server = subprocess.Popen(cmd, stdout=server_log, stderr=subprocess.STDOUT, env=env)
+    teacher_name = Path(args.teacher).name
+    log_path = OUTPUTS_DIR / "logs" / f"unit2_{RUN_NAME}_{teacher_name}_vllm.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("a", encoding="utf-8") as server_log:
+        server = subprocess.Popen(cmd, stdout=server_log, stderr=subprocess.STDOUT, env=env)
     client = OpenAI(base_url="http://localhost:8000/v1", api_key="none")
     try:
         for _ in range(120):
@@ -283,9 +281,11 @@ def main() -> None:
             except Exception:
                 continue
         try:
+            if server.poll() is not None:
+                raise RuntimeError(f"vLLM exited, see {log_path}")
             client.models.list()
         except Exception:
-            with open("vllm_server.log") as f:
+            with log_path.open(encoding="utf-8", errors="replace") as f:
                 lines = f.readlines()
             print("".join(l for l in lines if "ERROR" in l or "Error" in l)[-6000:], flush=True)
             raise RuntimeError(f"vLLM server for {args.teacher} never came up")
@@ -328,10 +328,15 @@ def main() -> None:
             for r in kept
         ]
     )
+    if any(SECRET_PATTERN.search(json.dumps(row["messages"])) for row in dataset):
+        raise RuntimeError("possible secret in the traces, refusing to save or upload")
+    output = OUTPUTS_DIR / "unit2" / f"{RUN_NAME}_{teacher_name}_traces.jsonl"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("x", encoding="utf-8") as f:
+        for row in dataset:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    print(f"[traces] saved {len(dataset)} traces to {output}", flush=True)
     if args.push_to:
-        # Last check before anything leaves the job: never push agent output that still looks like a secret.
-        if any(SECRET_PATTERN.search(json.dumps(row["messages"])) for row in dataset):
-            raise RuntimeError("possible secret in the traces, not pushing")
         dataset.push_to_hub(args.push_to, private=True)
         print(f"[traces] pushed {len(dataset)} traces to {args.push_to} (private)", flush=True)
 

@@ -18,8 +18,10 @@ python unit2/train_sft.py --dataset outputs/unit2/<trace-file>.jsonl
 """
 
 import argparse
+import hashlib
 import json
 from datetime import datetime
+from importlib.metadata import version
 from pathlib import Path
 
 from datasets import load_dataset
@@ -79,7 +81,8 @@ def main() -> None:
     dataset = dataset.select_columns(["messages", "tools"])
     # Render the traces with thinking off, as the agent runs at evaluation. The prompt then ends
     # with the empty thinking block, so it stays out of the loss like the rest of the prompt.
-    dataset = dataset.map(lambda _: {"chat_template_kwargs": {"enable_thinking": False}})
+    chat_template_kwargs = {"enable_thinking": False}
+    dataset = dataset.map(lambda _: {"chat_template_kwargs": chat_template_kwargs})
     print(f"[sft] {len(dataset)} traces from {args.dataset}", flush=True)
 
     peft_config = None
@@ -112,6 +115,32 @@ def main() -> None:
             hub_private_repo=True,
         ),
     )
+    # Record the resolved settings before training, even if the run is interrupted.
+    if trainer.is_world_process_zero():
+        data_source = {"source": args.dataset, "split": "train", "rows": len(dataset)}
+        if path.is_file():
+            data_source["path"] = str(path.resolve())
+            with path.open("rb") as source:
+                data_source["sha256"] = hashlib.file_digest(source, "sha256").hexdigest()
+        sft_config = trainer.args.to_dict()
+        # Transformers masks all *_token fields, including these tokenizer settings.
+        sft_config.update(eos_token=trainer.processing_class.eos_token, pad_token=trainer.processing_class.pad_token)
+        config = {
+            "arguments": vars(args),
+            "dataset": data_source,
+            "chat_template_kwargs": chat_template_kwargs,
+            "sft_config": sft_config,
+            "lora_config": peft_config.to_dict() if peft_config else None,
+            "world_size": trainer.args.world_size,
+            "effective_batch_size": trainer.get_total_train_batch_size(trainer.args),
+            "versions": {pkg: version(pkg) for pkg in ("torch", "transformers", "trl", "datasets", "accelerate", "peft")},
+        }
+        config_path = Path(trainer.args.output_dir) / "training_config.json"
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        # PEFT stores the resolved target modules as a set.
+        config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2, default=sorted), encoding="utf-8")
+        print(f"[sft] training config: {config_path}", flush=True)
+
     trainer.train()
     if args.lora or not args.push_to:  # Full-model push_to_hub already saves locally.
         trainer.save_model()

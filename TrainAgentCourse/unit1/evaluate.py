@@ -35,6 +35,8 @@ bootstrap interval over problems).
 """
 
 import argparse
+from datetime import datetime
+from pathlib import Path
 import re
 import concurrent.futures
 import json
@@ -50,6 +52,10 @@ from datasets import load_dataset
 from openai import OpenAI
 
 from coding_env import CodeAction, CodingEnv
+
+OUTPUTS_DIR = Path(__file__).resolve().parents[1] / "outputs"
+RUN_NAME = datetime.now().strftime("evaluate_%Y%m%d_%H%M%S_%f")
+
 
 TASK_TEMPLATE = """You are an expert Python programmer solving a task inside a live Python session.
 
@@ -99,25 +105,23 @@ def env_without_secrets() -> dict[str, str]:
 # collections...) and json. Some MBPP tasks also need heapq, bisect, operator and cmath, so the
 # server runs this app: the same environment with those four modules authorized, and the
 # session limit read from MAX_CONCURRENT_ENVS.
-CODING_ENV_APP = """
-import functools
-import os
+def create_coding_env():
+    from functools import partial
 
-from coding_env.models import CodeAction, CodeObservation, CodeState
-from coding_env.server.python_codeact_env import PythonCodeActEnv
-from coding_env.server.python_executor import set_non_dumpable
-from openenv.core.env_server import create_app
+    from coding_env.models import CodeObservation, CodeState
+    from coding_env.server.python_codeact_env import PythonCodeActEnv
+    from coding_env.server.python_executor import set_non_dumpable
+    from openenv.core.env_server import create_app
 
-set_non_dumpable()
-app = create_app(
-    functools.partial(PythonCodeActEnv, additional_imports=["heapq", "bisect", "operator", "cmath"]),
-    CodeAction,
-    CodeObservation,
-    env_name="coding_env",
-    state_cls=CodeState,
-    max_concurrent_envs=int(os.environ["MAX_CONCURRENT_ENVS"]),
-)
-"""
+    set_non_dumpable()
+    return create_app(
+        partial(PythonCodeActEnv, additional_imports=["heapq", "bisect", "operator", "cmath"]),
+        CodeAction,
+        CodeObservation,
+        env_name="coding_env",
+        state_cls=CodeState,
+        max_concurrent_envs=int(os.environ["MAX_CONCURRENT_ENVS"]),
+    )
 
 
 def start_local_env(max_sessions: int, port: int = 8001) -> tuple[str, subprocess.Popen]:
@@ -128,29 +132,41 @@ def start_local_env(max_sessions: int, port: int = 8001) -> tuple[str, subproces
     Each of the 4 uvicorn workers has its own session limit, and connections don't spread evenly
     across them, so each one gets room for all `max_sessions`.
     """
-    import tempfile
+    import socket
     import urllib.request
 
-    app_dir = tempfile.mkdtemp(prefix="coding_env_app_")
-    with open(os.path.join(app_dir, "course_coding_env.py"), "w") as f:
-        f.write(CODING_ENV_APP)
+    # An old server could answer /health before our new process fails to bind.
+    with socket.socket() as probe:
+        if probe.connect_ex(("127.0.0.1", port)) == 0:
+            raise RuntimeError(f"OpenEnv port {port} is already in use")
+
+    script = Path(__file__).resolve()
     cmd = [
-        sys.executable, "-m", "uvicorn", "course_coding_env:app", "--app-dir", app_dir,
+        sys.executable, "-B", "-m", "uvicorn", f"{script.stem}:create_coding_env",
+        "--factory", "--app-dir", str(script.parent),
         "--host", "127.0.0.1", "--port", str(port), "--workers", "4",
     ]
     # The server runs model-written code, so it gets no tokens.
     env = {**env_without_secrets(), "MAX_CONCURRENT_ENVS": str(max_sessions)}
     server = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
     url = f"http://127.0.0.1:{port}"
-    for _ in range(60):
-        time.sleep(1)
-        try:
-            urllib.request.urlopen(f"{url}/health", timeout=2)
-            print(f"[env] local coding environment running at {url}", flush=True)
-            return url, server
-        except Exception:
-            continue
-    raise RuntimeError("the local coding environment server never came up")
+    try:
+        for _ in range(60):
+            time.sleep(1)
+            if server.poll() is not None:
+                raise RuntimeError(f"OpenEnv exited during startup on port {port}")
+            try:
+                with urllib.request.urlopen(f"{url}/health", timeout=2):
+                    print(f"[env] local coding environment running at {url}", flush=True)
+                    return url, server
+            except OSError:
+                continue
+        raise RuntimeError("the local coding environment server never came up")
+    except BaseException:
+        if server.poll() is None:
+            server.terminate()
+            server.wait(timeout=60)
+        raise
 
 
 def parse_args() -> argparse.Namespace:
@@ -203,6 +219,8 @@ def solve_with_retries(client: OpenAI, model: str, problem: dict, args: argparse
             if attempt == attempts:
                 raise
             print(f"[eval] retrying a problem after {type(e).__name__} ({attempt}/{attempts - 1})", flush=True)
+            if "CAPACITY_REACHED" in str(e):
+                time.sleep(2 ** (attempt - 1))
 
 
 def solve_one(client: OpenAI, model: str, problem: dict, args: argparse.Namespace) -> float:
@@ -282,11 +300,13 @@ def evaluate_model(model: str, problems: list, args: argparse.Namespace) -> list
         cmd += ["--tokenizer", args.tokenizer]
     if args.hf_overrides:
         cmd += ["--hf-overrides", args.hf_overrides]
-    server_log = open("vllm_server.log", "w")
+    log_path = OUTPUTS_DIR / "logs" / f"unit1_{RUN_NAME}_{Path(model).name}_vllm.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
     # FlashInfer's sampler and DeepGEMM (used on H100/H200) need extra CUDA tooling that the
     # default HF Jobs image doesn't ship. vLLM's defaults without them work everywhere.
     env = {**os.environ, "VLLM_USE_FLASHINFER_SAMPLER": "0", "VLLM_USE_DEEP_GEMM": "0"}
-    server = subprocess.Popen(cmd, stdout=server_log, stderr=subprocess.STDOUT, env=env)
+    with log_path.open("a", encoding="utf-8") as server_log:
+        server = subprocess.Popen(cmd, stdout=server_log, stderr=subprocess.STDOUT, env=env)
     client = OpenAI(base_url="http://localhost:8000/v1", api_key="none")
     try:
         for _ in range(120):
@@ -299,7 +319,7 @@ def evaluate_model(model: str, problems: list, args: argparse.Namespace) -> list
             except Exception:
                 continue
         if server.poll() is not None or not _server_ready(client):
-            with open("vllm_server.log") as f:
+            with log_path.open(encoding="utf-8", errors="replace") as f:
                 lines = f.readlines()
             print("".join(l for l in lines if "ERROR" in l or "Error" in l)[-6000:], flush=True)
             print("".join(lines[-15:]), flush=True)
@@ -386,8 +406,18 @@ def compare(results: dict[str, dict[int, float]], seed: int = 0) -> None:
 
 def main() -> None:
     args = parse_args()
+    env_server = None
     if args.env_url == "local":
-        args.env_url, _env_server = start_local_env(max_sessions=args.concurrency)
+        args.env_url, env_server = start_local_env(max_sessions=args.concurrency)
+    try:
+        evaluate(args)
+    finally:
+        if env_server is not None and env_server.poll() is None:
+            env_server.terminate()
+            env_server.wait(timeout=60)
+
+
+def evaluate(args: argparse.Namespace) -> None:
     test = load_problems(args.problem_set)
     print(f"[eval] problem set: {args.problem_set} ({len(test)} problems)", flush=True)
     test = test.sort("task_id").select(range(0, len(test), args.stride))
@@ -421,6 +451,15 @@ def main() -> None:
         results[model] = statistics.mean(scores)
         by_problem[model] = per_problem(problems, scores)
         print(f"[eval] RESULT {model}: mean fraction of hidden tests passed = {results[model]:.4f}", flush=True)
+
+    models = "_vs_".join(Path(model).name for model in args.models)
+    if len(models.encode()) > 180:
+        models = models.encode()[:160].decode(errors="ignore") + f"_total{len(args.models)}"
+    output = OUTPUTS_DIR / "unit1" / f"{RUN_NAME}_{models}_results.json"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("x", encoding="utf-8") as f:
+        json.dump({"results": results, "per_problem": by_problem}, f, indent=2)
+    print(f"[eval] results saved to {output}", flush=True)
 
     print("\n[eval] FINAL COMPARISON", flush=True)
     for model, score in results.items():

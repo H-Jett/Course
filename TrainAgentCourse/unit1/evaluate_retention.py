@@ -34,7 +34,10 @@ bootstrap interval over problems), as in evaluate.py.
 """
 
 import argparse
+from datetime import datetime
+from pathlib import Path
 import concurrent.futures
+import json
 import os
 import random
 import re
@@ -46,6 +49,10 @@ from itertools import combinations
 
 from datasets import load_dataset
 from openai import OpenAI
+
+OUTPUTS_DIR = Path(__file__).resolve().parents[1] / "outputs"
+RUN_NAME = datetime.now().strftime("evaluate_retention_%Y%m%d_%H%M%S_%f")
+
 
 PROMPT_TEMPLATE = """Solve this math problem. Reason step by step, then give the final answer on the last line as "Answer: <number>".
 
@@ -122,11 +129,13 @@ def evaluate_model(model: str, problems: list, args: argparse.Namespace) -> list
     # model's tokenizer works for them.
     if args.tokenizer:
         cmd += ["--tokenizer", args.tokenizer]
-    server_log = open("vllm_server.log", "w")
+    log_path = OUTPUTS_DIR / "logs" / f"unit1_{RUN_NAME}_{Path(model).name}_vllm.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
     # FlashInfer's sampler and DeepGEMM (used on H100/H200) need extra CUDA tooling that the
     # default HF Jobs image doesn't ship. vLLM's defaults without them work everywhere.
     env = {**os.environ, "VLLM_USE_FLASHINFER_SAMPLER": "0", "VLLM_USE_DEEP_GEMM": "0"}
-    server = subprocess.Popen(cmd, stdout=server_log, stderr=subprocess.STDOUT, env=env)
+    with log_path.open("a", encoding="utf-8") as server_log:
+        server = subprocess.Popen(cmd, stdout=server_log, stderr=subprocess.STDOUT, env=env)
     client = OpenAI(base_url="http://localhost:8000/v1", api_key="none")
     try:
         for _ in range(120):
@@ -139,7 +148,7 @@ def evaluate_model(model: str, problems: list, args: argparse.Namespace) -> list
             except Exception:
                 continue
         if server.poll() is not None or not _server_ready(client):
-            with open("vllm_server.log") as f:
+            with log_path.open(encoding="utf-8", errors="replace") as f:
                 lines = f.readlines()
             print("".join(l for l in lines if "ERROR" in l or "Error" in l)[-6000:], flush=True)
             print("".join(lines[-15:]), flush=True)
@@ -233,6 +242,15 @@ def main() -> None:
         results[model] = statistics.mean(scores)
         by_problem[model] = per_problem(problems, scores)
         print(f"[eval] RESULT {model}: GSM8K accuracy = {results[model]:.4f}", flush=True)
+
+    models = "_vs_".join(Path(model).name for model in args.models)
+    if len(models.encode()) > 180:
+        models = models.encode()[:160].decode(errors="ignore") + f"_total{len(args.models)}"
+    output = OUTPUTS_DIR / "unit1" / f"{RUN_NAME}_{models}_results.json"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("x", encoding="utf-8") as f:
+        json.dump({"results": results, "per_problem": by_problem}, f, indent=2)
+    print(f"[eval] results saved to {output}", flush=True)
 
     print("\n[eval] FINAL COMPARISON", flush=True)
     for model, score in results.items():

@@ -1,4 +1,4 @@
-# Python 3.12 on Linux with CUDA. Run bash setup_venv.sh from TrainAgentCourse.
+# Python 3.12 on Linux with CUDA. Install with python -m pip install -r requirements.txt in a venv.
 # Keep the image's flash-attn and deep-ep extensions out of this environment.
 # vLLM includes FlashAttention kernels and requires this exact PyTorch version.
 torch==2.13.0

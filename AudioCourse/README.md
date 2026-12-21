@@ -1,0 +1,18 @@
+# AudioCourse
+
+[Hugging Face Audio Course](https://huggingface.co/learn/audio-course/chapter0/introduction) 从音频数据处理讲到语音应用。首次运行前可查看[本仓库的环境与安装说明](../README.md#audiocourse-环境与安装)和[依赖版本](requirements.txt)。
+
+## 脚本与官方教程
+
+| 单元 | 本地脚本与练习 | Hugging Face 对应章节 |
+| --- | --- | --- |
+| 1 | [unit1_datasets.py](unit1_datasets.py) 加载 MINDS-14、重采样并绘制波形和梅尔频谱 | [加载与探索音频](https://huggingface.co/learn/audio-course/chapter1/load_and_explore) · [预处理](https://huggingface.co/learn/audio-course/chapter1/preprocessing) |
+| 2 | [unit2_overview.py](unit2_overview.py) 用 Transformers pipeline 体验三类任务 | [音频分类](https://huggingface.co/learn/audio-course/chapter2/audio_classification_pipeline) · [语音识别](https://huggingface.co/learn/audio-course/chapter2/asr_pipeline) · [语音合成](https://huggingface.co/learn/audio-course/chapter2/tts_pipeline) |
+| 3 | 阅读单元，仓库没有独立脚本 | [音频 Transformer 架构](https://huggingface.co/learn/audio-course/chapter3/introduction) |
+| 4 | [unit4_audio_classifier.py](unit4_audio_classifier.py) 在 GTZAN 上训练音乐流派分类器 | [微调 DistilHuBERT](https://huggingface.co/learn/audio-course/chapter4/fine-tuning) |
+| 5 | [unit5_asr.py](unit5_asr.py) 在 Common Voice 上微调语音识别模型 | [微调 Whisper](https://huggingface.co/learn/audio-course/chapter5/fine-tuning) |
+| 6 | [unit6_tts.py](unit6_tts.py) 用荷兰语 VoxPopuli 数据训练语音合成模型 | [微调 SpeechT5](https://huggingface.co/learn/audio-course/chapter6/fine-tuning) |
+| 6 | [unit6_train_speaker_emb.py](unit6_train_speaker_emb.py) 批量提取本地音频的说话人向量，属于扩展练习 | [说话人嵌入](https://huggingface.co/learn/audio-course/chapter6/fine-tuning#speaker-embeddings) |
+| 7 | [unit7_ttst.py](unit7_ttst.py) 用 Whisper 翻译语音，再用 SpeechT5 朗读译文 | [语音到语音翻译](https://huggingface.co/learn/audio-course/chapter7/speech-to-speech) |
+| 7 | [unit7_assistant.py](unit7_assistant.py) 串联麦克风输入、语音识别和语音合成 | [构建语音助手](https://huggingface.co/learn/audio-course/chapter7/voice-assistant) |
+| 7 | [unit7_meeting_transcrible.py](unit7_meeting_transcrible.py) 将说话人分段与转录时间戳对齐 | [会议转录](https://huggingface.co/learn/audio-course/chapter7/transcribe-meeting) |

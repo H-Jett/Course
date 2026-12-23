@@ -37,7 +37,7 @@ tqdm==4.67.1
 huggingface-hub==0.36.0
 requests==2.32.5
 
-# unit7 语音翻译界面使用 Gradio 3.x 的 gr.Audio(source=...) 接口。
+# Unit 5 转录和 Unit 7 语音翻译界面使用 Gradio 3.x 的 gr.Audio(source=...) 接口。
 gradio==3.50.2
 
 # unit7 会议转录的说话人分离与 ASR 组合；3.4.0 限制 pyannote 子依赖，兼容 NumPy 1.x。

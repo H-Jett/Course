@@ -155,6 +155,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--samples-per-problem", type=int, default=4)
     parser.add_argument("--num-problems", type=int, default=None, help="Limit the number of problems (smoke tests).")
     parser.add_argument("--temperature", type=float, default=1.0)
+    parser.add_argument("--enable-thinking", action="store_true", help="Collect Qwen3 reasoning alongside tool calls and answers.")
     parser.add_argument("--max-turns", type=int, default=6)
     parser.add_argument("--max-tokens", type=int, default=2048)
     parser.add_argument("--max-model-len", type=int, default=16384, help="vLLM context length including prompt and generated tokens.")
@@ -201,8 +202,10 @@ def run_one(client: OpenAI, teacher: str, problem: dict, args: argparse.Namespac
                 tools=TOOLS,
                 temperature=args.temperature,
                 max_tokens=args.max_tokens,
-                extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+                extra_body={"chat_template_kwargs": {"enable_thinking": args.enable_thinking}},
             )
+            if args.enable_thinking and response.choices[0].finish_reason == "length":
+                raise ValueError("truncated thinking trace, skipping attempt")
             message = response.choices[0].message
             messages.append(message.model_dump(exclude_none=True))
             if not message.tool_calls:
@@ -229,12 +232,14 @@ def run_one(client: OpenAI, teacher: str, problem: dict, args: argparse.Namespac
     return {"task_id": problem["task_id"], "messages": messages, "reward": reward}
 
 
-def to_sft_messages(messages: list[dict]) -> list[dict]:
+def to_sft_messages(messages: list[dict], enable_thinking: bool = False) -> list[dict]:
     """Keep only the fields the chat template needs, with tool-call arguments as dicts."""
     out = []
     for m in messages:
         if m["role"] == "assistant":
             msg = {"role": "assistant", "content": m.get("content") or ""}
+            if enable_thinking:
+                msg["reasoning_content"] = m.get("reasoning") or m.get("reasoning_content") or ""
             if m.get("tool_calls"):
                 msg["tool_calls"] = [
                     {
@@ -291,6 +296,9 @@ def collect(args: argparse.Namespace) -> None:
         "--port", "8000", "--enable-auto-tool-choice", "--tool-call-parser", "hermes",
     ]
     teacher_name = Path(args.teacher).name
+    if args.enable_thinking:
+        cmd += ["--reasoning-parser", "qwen3"]
+        teacher_name += "_thinking"
     log_path = OUTPUTS_DIR / "logs" / f"unit2_{RUN_NAME}_{teacher_name}_vllm.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("a", encoding="utf-8") as server_log:
@@ -350,7 +358,11 @@ def collect(args: argparse.Namespace) -> None:
 
     dataset = Dataset.from_list(
         [
-            {"task_id": r["task_id"], "messages": redact(to_sft_messages(r["messages"])), "tools": TOOLS}
+            {
+                "task_id": r["task_id"],
+                "messages": redact(to_sft_messages(r["messages"], args.enable_thinking)),
+                "tools": TOOLS,
+            }
             for r in kept
         ]
     )

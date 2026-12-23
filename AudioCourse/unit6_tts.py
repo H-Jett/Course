@@ -34,7 +34,6 @@ import torch
 import matplotlib.pyplot as plt
 import soundfile as sf
 
-from IPython.display import Audio as IPythonAudio
 from datasets import load_dataset, Audio
 from transformers import (
     Seq2SeqTrainer, Seq2SeqTrainingArguments, SpeechT5ForTextToSpeech,
@@ -47,6 +46,7 @@ FILTERED_DIR = OUTPUTS_DIR / "unit6_speecht5_voxpopuli_nl_filtered"
 ANNOTATIONS = OUTPUTS_DIR / "asr_nl.tsv.gz"
 ANNOTATION_URL = "https://dl.fbaipublicfiles.com/voxpopuli/annotations/asr/asr_nl.tsv.gz"
 BASE_MODEL = "microsoft/speecht5_tts"
+EXAMPLE_TEXT = "hallo allemaal, ik praat nederlands. groetjes aan iedereen!"
 REPLACEMENTS = str.maketrans("àçèëíïöü", "aceeiiou")
 
 
@@ -215,23 +215,35 @@ class TTSDataCollatorWithPadding:
         return batch
 
 
-def infer(processor, dataset):
-    model = SpeechT5ForTextToSpeech.from_pretrained(str(MODEL_DIR))
-    example = dataset["test"][0]
-    speaker_embeddings = torch.tensor(example["speaker_embeddings"]).unsqueeze(0)
+@torch.inference_mode()
+def infer(model_dir, text, output, speaker_embedding=None):
+    if not model_dir.is_dir():
+        raise FileNotFoundError(f"找不到微调模型 {model_dir}")
+    if not text.strip():
+        raise ValueError("请输入荷兰语文本。")
+    processor = SpeechT5Processor.from_pretrained(str(model_dir))
+    inputs = processor(text=text.translate(REPLACEMENTS), return_tensors="pt")
+    if speaker_embedding:
+        vector = np.load(speaker_embedding, allow_pickle=False)
+    else:
+        # 与课程一样，选测试集第 305 条，只提取这一个 x-vector。
+        example = select_dataset(processor)["test"][304]
+        vector = create_speaker_embedding(example["audio"]["array"], load_speaker_model())
+        print(f"参考录音 {example['audio_id']}，说话人 {example['speaker_id']}")
+        np.save(OUTPUTS_DIR / "unit6_test_304.npy", vector)
 
-    text = "hallo allemaal, ik praat nederlands. groetjes aan iedereen!"
-    inputs = processor(text=text, return_tensors="pt")
-
+    if vector.shape != (512,) or not np.isfinite(vector).all() or not np.linalg.norm(vector):
+        raise ValueError("需要有效的 512 维 x-vector，请勿使用 192 维 ECAPA 向量。")
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    speaker = torch.as_tensor(vector, dtype=torch.float32, device=device).unsqueeze(0)
+    model = SpeechT5ForTextToSpeech.from_pretrained(str(model_dir)).to(device).eval()
     vocoder = SpeechT5HifiGan.from_pretrained(
         "microsoft/speecht5_hifigan", cache_dir=str(CACHE_DIRS["HF_HUB_CACHE"]),
-    )
-    speech = model.generate_speech(inputs["input_ids"], speaker_embeddings, vocoder=vocoder)
-
-    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
-    waveform = speech.detach().cpu().numpy()
-    sf.write(OUTPUTS_DIR / "unit6_generated_speech.wav", waveform, 16000)
-    return IPythonAudio(waveform, rate=16000)
+    ).to(device).eval()
+    speech = model.generate_speech(inputs.input_ids.to(device), speaker, vocoder=vocoder)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    sf.write(output, speech.cpu().numpy(), 16000)
+    print(f"已保存 {output}，{speech.numel() / 16000:.2f} 秒，16 kHz")
 
 
 def train(output_dir):
@@ -294,6 +306,11 @@ def main():
     commands.add_parser("check", help="核对说话人筛选与数据划分，不训练")
     training = commands.add_parser("train", help="从微软的预训练模型开始微调")
     training.add_argument("--output-dir", type=Path, default=FILTERED_DIR)
+    synthesis = commands.add_parser("infer", help="用本地微调模型生成荷兰语 WAV")
+    synthesis.add_argument("--model-dir", type=Path, default=MODEL_DIR)
+    synthesis.add_argument("--text", default=EXAMPLE_TEXT)
+    synthesis.add_argument("--speaker-embedding", type=Path, help="可选的 512 维 x-vector .npy")
+    synthesis.add_argument("--output", type=Path, default=OUTPUTS_DIR / "unit6_generated_speech.wav")
     args = parser.parse_args()
     if args.command == "train":
         # 本课程用单进程训练，避免继承集群的多机 rank 导致 Trainer 等待其他节点。
@@ -301,6 +318,8 @@ def main():
         train(args.output_dir)
     elif args.command == "check":
         select_dataset(SpeechT5Processor.from_pretrained(BASE_MODEL))
+    else:
+        infer(args.model_dir, args.text, args.output, args.speaker_embedding)
 
 
 if __name__ == "__main__":

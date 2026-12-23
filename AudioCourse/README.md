@@ -35,9 +35,27 @@ python unit5_demo.py --demo
 
 脚本沿用[官方演示](https://huggingface.co/learn/audio-course/chapter5/demo)的 30 秒分块、批大小 8、最多生成 256 个 token。Whisper 没有迪维希语标记，课程用相近的 `sinhalese` 作为语言提示。Gradio 3.50.2 的参数名为 `source`。
 
+### Unit 6 · 使用现有模型
+
+```bash
+python unit6_tts.py infer
+python unit6_tts.py infer --speaker-embedding outputs/unit6_test_304.npy \
+  --text "goedemorgen, hoe gaat het met je?" --output outputs/unit6_groet.wav
+```
+
+第一条命令用原来的微调模型和 HiFi-GAN 生成 `outputs/unit6_generated_speech.wav`（单声道 16 kHz）。它从新划分的测试集取索引 304 的录音，保存 512 维说话人向量。第二条命令直接复用这个向量，跳过数据集加载和说话人提取。也可以传入[扩展脚本](unit6_train_speaker_emb.py)生成的 512 维 x-vector。
+
 ### Unit 6 · 按说话人筛选并重新训练
 
 1. 运行 `python unit6_tts.py check`。检查筛选统计和 `outputs/unit6_speaker_distribution.png`，无需 GPU。
 2. 在有空闲 CUDA 显存的机器上运行 `CUDA_VISIBLE_DEVICES=0 python unit6_tts.py train`。训练从 `microsoft/speecht5_tts` 开始，使用 FP16，每批 4 条、累积 8 批，学习率 1e-5，预热 500 步。共 4000 步，每 1000 步评估和保存一次。训练结束后导出评估损失最低的模型。
+3. 用下面的命令试听新模型。复用同一向量和文本，可对照原模型的 WAV。
+
+```bash
+python unit6_tts.py infer --model-dir outputs/unit6_speecht5_voxpopuli_nl_filtered \
+  --speaker-embedding outputs/unit6_test_304.npy --output outputs/unit6_filtered.wav
+```
+
+也可将 `--model-dir` 指向某个 `checkpoint-1000` 等子目录。新训练目录若非空，需用 `train --output-dir 新目录` 另存。TensorBoard 日志在新目录的 `logs/` 下。
 
 **数据来源**　按[课程的 SpeechT5 教程](https://huggingface.co/learn/audio-course/chapter6/fine-tuning)，先保留每人 100～400 条录音的说话人，再保留文本小于 200 个 token 的样本。若荷兰语数据缺少 `speaker_id`，脚本按 [Meta 官方 VoxPopuli 脚本](https://github.com/facebookresearch/voxpopuli/blob/main/voxpopuli/get_asr_data.py)从[原始标注](https://dl.fbaipublicfiles.com/voxpopuli/annotations/asr/asr_nl.tsv.gz)拼接 `session_id-id_` 并匹配 `audio_id`。首次下载的标注缓存到 `outputs/asr_nl.tsv.gz`，未匹配的录音会报错。

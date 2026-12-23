@@ -36,6 +36,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="SFT on teacher agent traces.")
     parser.add_argument("--model", type=str, default="Qwen/Qwen3-1.7B")
     parser.add_argument("--dataset", required=True, help="Local JSONL trace file or Hugging Face dataset ID.")
+    parser.add_argument("--enable-thinking", action="store_true", help="Include Qwen3 reasoning in the assistant loss.")
+    parser.add_argument("--max-length", type=int, default=4096, help="Maximum tokens per training trace.")
     parser.add_argument("--epochs", type=float, default=2)
     parser.add_argument("--learning-rate", type=float, default=None, help="Defaults to 1e-5, or 1e-4 with --lora.")
     parser.add_argument("--lora", action="store_true", help="Train a LoRA adapter (r=16, all linear layers) and push the merged model.")
@@ -79,9 +81,12 @@ def main() -> None:
     else:
         dataset = load_dataset(args.dataset, split="train")
     dataset = dataset.select_columns(["messages", "tools"])
-    # Render the traces with thinking off, as the agent runs at evaluation. The prompt then ends
-    # with the empty thinking block, so it stays out of the loss like the rest of the prompt.
-    chat_template_kwargs = {"enable_thinking": False}
+    if args.enable_thinking and not any(
+        (m.get("reasoning_content") or "").strip()
+        for messages in dataset["messages"] for m in messages if m["role"] == "assistant"
+    ):
+        raise ValueError("--enable-thinking requires traces with non-empty assistant reasoning_content")
+    chat_template_kwargs = {"enable_thinking": args.enable_thinking}
     dataset = dataset.map(lambda _: {"chat_template_kwargs": chat_template_kwargs})
     print(f"[sft] {len(dataset)} traces from {args.dataset}", flush=True)
 
@@ -91,19 +96,20 @@ def main() -> None:
 
         peft_config = LoraConfig(r=16, lora_alpha=32, target_modules="all-linear", task_type="CAUSAL_LM")
 
+    model_name = Path(args.model).name + ("_thinking" if args.enable_thinking else "")
     trainer = SFTTrainer(
         model=args.model,
         train_dataset=dataset,
         peft_config=peft_config,
         args=SFTConfig(
-            output_dir=str(OUTPUTS_DIR / "unit2" / f"{RUN_NAME}_{Path(args.model).name}"),
+            output_dir=str(OUTPUTS_DIR / "unit2" / f"{RUN_NAME}_{model_name}"),
             assistant_only_loss=True,
             num_train_epochs=args.epochs,
             learning_rate=args.learning_rate,
             lr_scheduler_type="cosine",
             warmup_steps=0.05,  # a float is a fraction of the total steps (transformers v5)
             gradient_accumulation_steps=2,
-            max_length=4096,
+            max_length=args.max_length,
             logging_steps=5,
             report_to="trackio" if args.trackio_space_id else "none",
             trackio_space_id=args.trackio_space_id,
@@ -145,7 +151,7 @@ def main() -> None:
     if args.lora or not args.push_to:  # Full-model push_to_hub already saves locally.
         trainer.save_model()
     if trainer.is_world_process_zero():
-        log = OUTPUTS_DIR / "logs" / f"unit2_{RUN_NAME}_{Path(args.model).name}_metrics.json"
+        log = OUTPUTS_DIR / "logs" / f"unit2_{RUN_NAME}_{model_name}_metrics.json"
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text(json.dumps(trainer.state.log_history, indent=2), encoding="utf-8")
         print(f"[sft] model: {trainer.args.output_dir}, metrics: {log}", flush=True)

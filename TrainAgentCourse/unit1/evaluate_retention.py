@@ -26,9 +26,9 @@ Unit 1, optional: check that training the coding agent didn't cost it an ability
 
 Runs each model on grade-school math word problems (GSM8K, the first `--num-problems` problems of
 the `test` split, 500 by default), a task the course never trains on. There are no tools: the
-problem goes in one chat message, with the model's chat template and thinking turned off as in
-the course's evaluation, and the answer counts as correct when its final number equals the
-reference answer. Each model is served with vLLM in turn. With several models, the `[compare]`
+problem goes in one chat message, with thinking off by default. The answer counts as correct
+when its final number matches the reference answer. Each model is served with vLLM in turn.
+With several models, the `[compare]`
 lines at the end compare every two of them problem by problem (paired differences, with a 95%
 bootstrap interval over problems), as in evaluate.py.
 """
@@ -68,6 +68,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--num-problems", type=int, default=500, help="The first N problems of the GSM8K test split (1,319 in all).")
     parser.add_argument("--num-samples", type=int, default=3, help="Runs per problem, averaged. More runs, less noise.")
     parser.add_argument("--temperature", type=float, default=1.0, help="Same as the course's evaluation.")
+    parser.add_argument("--enable-thinking", action="store_true", help="Let Qwen3 reason before answering.")
     parser.add_argument("--max-tokens", type=int, default=1024, help="Max new tokens per answer.")
     parser.add_argument("--concurrency", type=int, default=64)
     parser.add_argument("--print-samples", type=int, default=0, help="Print this many full answers per model.")
@@ -102,7 +103,7 @@ def solve_one(client: OpenAI, model: str, problem: dict, args: argparse.Namespac
         messages=[{"role": "user", "content": PROMPT_TEMPLATE.format(question=problem["question"])}],
         temperature=args.temperature,
         max_tokens=args.max_tokens,
-        extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+        extra_body={"chat_template_kwargs": {"enable_thinking": args.enable_thinking}},
     )
     TURN_STATS.append((response.usage.completion_tokens, response.choices[0].finish_reason == "length"))
     answer = response.choices[0].message.content or ""
@@ -129,6 +130,8 @@ def evaluate_model(model: str, problems: list, args: argparse.Namespace) -> list
     # model's tokenizer works for them.
     if args.tokenizer:
         cmd += ["--tokenizer", args.tokenizer]
+    if args.enable_thinking:
+        cmd += ["--reasoning-parser", "qwen3"]
     log_path = OUTPUTS_DIR / "logs" / f"unit1_{RUN_NAME}_{Path(model).name}_vllm.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     # FlashInfer's sampler and DeepGEMM (used on H100/H200) need extra CUDA tooling that the

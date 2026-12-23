@@ -34,3 +34,10 @@ python unit5_demo.py --demo
 第二条命令启动本地页面 <http://127.0.0.1:7860>。远程开发时将服务器的 7860 端口转发到本机。选择麦克风录音或上传 WAV，再点「开始转录」。按 Ctrl+C 退出。命令行也支持 SoundFile 可解码的 MP3，Gradio 处理非 WAV 格式时可能需要系统 FFmpeg。
 
 脚本沿用[官方演示](https://huggingface.co/learn/audio-course/chapter5/demo)的 30 秒分块、批大小 8、最多生成 256 个 token。Whisper 没有迪维希语标记，课程用相近的 `sinhalese` 作为语言提示。Gradio 3.50.2 的参数名为 `source`。
+
+### Unit 6 · 按说话人筛选并重新训练
+
+1. 运行 `python unit6_tts.py check`。检查筛选统计和 `outputs/unit6_speaker_distribution.png`，无需 GPU。
+2. 在有空闲 CUDA 显存的机器上运行 `CUDA_VISIBLE_DEVICES=0 python unit6_tts.py train`。训练从 `microsoft/speecht5_tts` 开始，使用 FP16，每批 4 条、累积 8 批，学习率 1e-5，预热 500 步。共 4000 步，每 1000 步评估和保存一次。训练结束后导出评估损失最低的模型。
+
+**数据来源**　按[课程的 SpeechT5 教程](https://huggingface.co/learn/audio-course/chapter6/fine-tuning)，先保留每人 100～400 条录音的说话人，再保留文本小于 200 个 token 的样本。若荷兰语数据缺少 `speaker_id`，脚本按 [Meta 官方 VoxPopuli 脚本](https://github.com/facebookresearch/voxpopuli/blob/main/voxpopuli/get_asr_data.py)从[原始标注](https://dl.fbaipublicfiles.com/voxpopuli/annotations/asr/asr_nl.tsv.gz)拼接 `session_id-id_` 并匹配 `audio_id`。首次下载的标注缓存到 `outputs/asr_nl.tsv.gz`，未匹配的录音会报错。

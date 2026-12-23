@@ -1,6 +1,17 @@
+"""荷兰语 SpeechT5 微调与推理。
+https://huggingface.co/learn/audio-course/chapter6/fine-tuning
+https://github.com/facebookresearch/voxpopuli/blob/main/voxpopuli/get_asr_data.py
+"""
+import argparse
+import csv
+import gzip
+import io
 import os
-import logging
+from collections import Counter
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
+from typing import Any, Dict, List, Union
 
 # Configure caches before third-party imports read their environment variables.
 CACHE_ROOT = Path("/volume/data/hjiang02/.cache/audio-course")
@@ -18,154 +29,146 @@ for cache_name, cache_path in CACHE_DIRS.items():
     os.environ[cache_name] = str(cache_path)
 
 import numpy as np
+import requests
 import torch
 import matplotlib.pyplot as plt
 import soundfile as sf
 
-from dataclasses import dataclass
-from typing import Any, Dict, List, Union
-from functools import partial
-from collections import defaultdict
 from IPython.display import Audio as IPythonAudio
-from speechbrain.inference.classifiers import EncoderClassifier
-from speechbrain.utils.fetching import FetchConfig
 from datasets import load_dataset, Audio
-from transformers import Seq2SeqTrainingArguments, SpeechT5ForTextToSpeech, Seq2SeqTrainer, SpeechT5HifiGan, SpeechT5Processor
+from transformers import (
+    Seq2SeqTrainer, Seq2SeqTrainingArguments, SpeechT5ForTextToSpeech,
+    SpeechT5HifiGan, SpeechT5Processor,
+)
 
 OUTPUTS_DIR = Path(__file__).resolve().parent / "outputs"
 MODEL_DIR = OUTPUTS_DIR / "unit6_speecht5_finetuned_voxpopuli_nl"
-logger = logging.getLogger(__name__)
+FILTERED_DIR = OUTPUTS_DIR / "unit6_speecht5_voxpopuli_nl_filtered"
+ANNOTATIONS = OUTPUTS_DIR / "asr_nl.tsv.gz"
+ANNOTATION_URL = "https://dl.fbaipublicfiles.com/voxpopuli/annotations/asr/asr_nl.tsv.gz"
+BASE_MODEL = "microsoft/speecht5_tts"
+REPLACEMENTS = str.maketrans("àçèëíïöü", "aceeiiou")
+
+
+def read_speakers(annotations):
+    # Meta 的 get_asr_data.py 用 session_id 和 id_ 拼出音频文件名。
+    download = not annotations.exists()
+    if download:
+        response = requests.get(ANNOTATION_URL, timeout=60)
+        response.raise_for_status()
+        content = response.content
+    else:
+        content = annotations.read_bytes()
+
+    speakers = {}
+    with gzip.open(io.BytesIO(content), "rt", encoding="utf-8", newline="") as stream:
+        for row in csv.DictReader(stream, delimiter="|"):
+            if row["split"] != "train":
+                continue
+            key = f"{row['session_id']}-{row['id_']}"
+            speaker = row["speaker_id"].strip()
+            if not speaker or key in speakers:
+                raise ValueError(f"说话人标注为空或录音 ID 重复: {key}")
+            speakers[key] = speaker
+    if not speakers:
+        raise ValueError("VoxPopuli 标注中未找到训练集说话人。")
+    if download:
+        annotations.parent.mkdir(parents=True, exist_ok=True)
+        annotations.write_bytes(content)
+    return speakers
 
 
 def filter_speakers(dataset):
-    # Some VoxPopuli exports omit speaker metadata. Embeddings only need audio.
     if "speaker_id" not in dataset.column_names:
-        logger.warning(
-            "Dataset has no 'speaker_id' column; skipping speaker-count filtering "
-            "and the speaker distribution plot. Keeping all %d examples; "
-            "speaker embeddings will still be extracted from audio.",
-            len(dataset),
-        )
-        return dataset
+        if "audio_id" not in dataset.column_names:
+            raise ValueError("缺少 speaker_id 和 audio_id，无法按说话人筛选。")
+        speakers = read_speakers(ANNOTATIONS)
+        try:
+            ids = [speakers[key] for key in dataset["audio_id"]]
+        except KeyError as exc:
+            raise ValueError(f"官方荷兰语训练集标注中找不到 audio_id {exc}") from exc
+        dataset = dataset.add_column("speaker_id", ids)
 
-    speaker_counts = defaultdict(int)
-    for speaker_id in dataset["speaker_id"]:
-        speaker_counts[speaker_id] += 1
-
+    counts = Counter(dataset["speaker_id"])
+    if any(key is None or not str(key).strip() for key in counts):
+        raise ValueError("训练集中存在空 speaker_id。")
+    keep = {key for key, count in counts.items() if 100 <= count <= 400}
+    if not keep:
+        raise ValueError("没有录音数在 100～400 条之间的说话人。")
+    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
     plt.figure()
-    plt.hist(speaker_counts.values(), bins=20)
+    plt.hist(list(counts.values()), bins=20)
     plt.ylabel("Speakers")
     plt.xlabel("Examples")
     plt.savefig(OUTPUTS_DIR / "unit6_speaker_distribution.png", dpi=150, bbox_inches="tight")
     plt.close()
 
-    def select_speaker(speaker_id):
-        return 100 <= speaker_counts[speaker_id] <= 400
+    selected = dataset.filter(lambda key: key in keep, input_columns=["speaker_id"])
+    print(f"说话人 {len(counts)} → {len(keep)}，录音 {len(dataset)} → {len(selected)}")
+    return selected
 
-    return dataset.filter(select_speaker, input_columns=["speaker_id"])
 
-
-def prepare_dataset(example, processor, speaker_model):
-    audio = example["audio"]
-    example = processor(
-        text=example["text"],
-        audio_target=audio["array"],
-        sampling_rate=audio["sampling_rate"],
-        return_attention_mask=False,
-    )
-
-    # strip off the batch dimension
-    example["labels"] = example["labels"][0]
-    # use SpeechBrain to obtain x-vector
-    with torch.no_grad():
-        waveform = torch.as_tensor(audio["array"], dtype=torch.float32).unsqueeze(0)
-        speaker_embeddings = speaker_model.encode_batch(waveform)
-        speaker_embeddings = torch.nn.functional.normalize(speaker_embeddings, dim=2)
-        example["speaker_embeddings"] = speaker_embeddings.squeeze().cpu().numpy()
-    return example
-
-def process_dataset(processor):
-    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+def select_dataset(processor):
     dataset = load_dataset(
         "qmeeus/voxpopuli", "nl", split="train",
         cache_dir=str(CACHE_DIRS["HF_DATASETS_CACHE"]),
     )
-    dataset = dataset.cast_column("audio", Audio(sampling_rate=16000))
-
-    tokenizer = processor.tokenizer
-    print(len(dataset), dataset[0])
-
-    def extract_all_chars(batch):
-        all_text = " ".join(batch["text"])
-        vocab = list(set(all_text))
-        return {"vocab": [vocab], "all_text": [all_text]}
-
-    vocabs = dataset.map(
-        extract_all_chars,
-        batched=True,
-        batch_size=-1,
-        keep_in_memory=True,
-        remove_columns=dataset.column_names,
-    )
-    dataset_vocab = set(vocabs["vocab"][0])
-    tokenizer_vocab = {k for k, _ in tokenizer.get_vocab().items()}
-
-    print(dataset_vocab - tokenizer_vocab)
-
-    replacements = [
-        ("à", "a"),
-        ("ç", "c"),
-        ("è", "e"),
-        ("ë", "e"),
-        ("í", "i"),
-        ("ï", "i"),
-        ("ö", "o"),
-        ("ü", "u"),
-    ]
-
-
-    def cleanup_text(inputs):
-        for src, dst in replacements:
-            inputs["text"] = inputs["text"].replace(src, dst)
-        return inputs
-
-
-    dataset = dataset.map(cleanup_text)
     dataset = filter_speakers(dataset)
 
+    # 在解码音频前按课程的 200 token 上限过滤，检查数据时也能复用。
+    def is_not_too_long(text):
+        tokens = processor.tokenizer(text.translate(REPLACEMENTS), verbose=False)
+        return len(tokens.input_ids) < 200
 
-    spk_model_name = "speechbrain/spkrec-xvect-voxceleb"
+    dataset = dataset.filter(is_not_too_long, input_columns=["text"])
+    dataset = dataset.cast_column("audio", Audio(sampling_rate=16000))
+    splits = dataset.train_test_split(test_size=0.1, seed=42)
+    print(f"文本过滤后 {len(dataset)} 条，训练 {len(splits['train'])}，评估 {len(splits['test'])}")
+    return splits
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    speaker_model = EncoderClassifier.from_hparams(
-        source=spk_model_name,
-        run_opts={"device": device},
-        savedir=str(OUTPUTS_DIR / "unit6_speaker_models" / spk_model_name.split("/")[-1]),
+
+def load_speaker_model():
+    from speechbrain.inference.classifiers import EncoderClassifier
+    from speechbrain.utils.fetching import FetchConfig
+
+    name = "speechbrain/spkrec-xvect-voxceleb"
+    return EncoderClassifier.from_hparams(
+        source=name,
+        run_opts={"device": "cuda" if torch.cuda.is_available() else "cpu"},
+        savedir=str(OUTPUTS_DIR / "unit6_speaker_models" / name.split("/")[-1]),
         fetch_config=FetchConfig(huggingface_cache_dir=str(CACHE_DIRS["HF_HUB_CACHE"])),
     )
 
-    prepare_example = partial(prepare_dataset, processor=processor, speaker_model=speaker_model)
-    processed_example = prepare_example(dataset[0])
-    list(processed_example.keys())
 
-    processed_example["speaker_embeddings"].shape
+@torch.no_grad()
+def create_speaker_embedding(audio_array, speaker_model):
+    waveform = torch.as_tensor(audio_array, dtype=torch.float32).unsqueeze(0)
+    embeddings = speaker_model.encode_batch(waveform)
+    return torch.nn.functional.normalize(embeddings, dim=2).squeeze().cpu().numpy()
 
+
+def prepare_dataset(example, processor, speaker_model):
+    audio = example["audio"]
+    features = processor(
+        text=example["text"].translate(REPLACEMENTS),
+        audio_target=audio["array"],
+        sampling_rate=audio["sampling_rate"],
+        return_attention_mask=False,
+    )
+    features["labels"] = features["labels"][0]
+    features["speaker_embeddings"] = create_speaker_embedding(audio["array"], speaker_model)
+    return features
+
+
+def process_dataset(processor):
+    splits = select_dataset(processor)
+    prepare = partial(prepare_dataset, processor=processor, speaker_model=load_speaker_model())
+    features = prepare(splits["train"][0])
     plt.figure()
-    plt.imshow(processed_example["labels"].T)
-    plt.savefig(OUTPUTS_DIR / "unit6_mel_spectrogram.png", dpi=150, bbox_inches="tight")
+    plt.imshow(features["labels"].T)
+    plt.savefig(OUTPUTS_DIR / "unit6_filtered_mel_spectrogram.png", dpi=150, bbox_inches="tight")
     plt.close()
-
-    dataset = dataset.map(prepare_example, remove_columns=dataset.column_names)
-
-    def is_not_too_long(input_ids):
-        input_length = len(input_ids)
-        return input_length < 200
-
-
-    dataset = dataset.filter(is_not_too_long, input_columns=["input_ids"])
-    len(dataset)
-    return dataset.train_test_split(test_size=0.1, seed=42)
-
+    return splits.map(prepare, remove_columns=splits["train"].column_names)
 
 
 @dataclass
@@ -212,8 +215,6 @@ class TTSDataCollatorWithPadding:
         return batch
 
 
-
-
 def infer(processor, dataset):
     model = SpeechT5ForTextToSpeech.from_pretrained(str(MODEL_DIR))
     example = dataset["test"][0]
@@ -233,15 +234,17 @@ def infer(processor, dataset):
     return IPythonAudio(waveform, rate=16000)
 
 
-def main():
-    checkpoint = "microsoft/speecht5_tts"
+def train(output_dir):
+    if output_dir.exists() and any(output_dir.iterdir()):
+        raise FileExistsError(f"{output_dir} 非空，请用 --output-dir 指定新目录。")
+    if not torch.cuda.is_available():
+        raise RuntimeError("FP16 微调需要可用的 CUDA GPU。")
     processor = SpeechT5Processor.from_pretrained(
-        checkpoint, cache_dir=str(CACHE_DIRS["HF_HUB_CACHE"]),
+        BASE_MODEL, cache_dir=str(CACHE_DIRS["HF_HUB_CACHE"]),
     )
-
     dataset = process_dataset(processor)
     model = SpeechT5ForTextToSpeech.from_pretrained(
-        checkpoint, cache_dir=str(CACHE_DIRS["HF_HUB_CACHE"]),
+        BASE_MODEL, cache_dir=str(CACHE_DIRS["HF_HUB_CACHE"]),
     )
     data_collator = TTSDataCollatorWithPadding(
         processor=processor, reduction_factor=model.config.reduction_factor
@@ -249,12 +252,9 @@ def main():
     # disable cache during training since it's incompatible with gradient checkpointing
     model.config.use_cache = False
 
-    # set language and task for generation and re-enable cache
-    model.generate = partial(model.generate, use_cache=True)
-
     training_args = Seq2SeqTrainingArguments(
-        output_dir=str(MODEL_DIR),
-        logging_dir=str(OUTPUTS_DIR / "logs" / "unit6"),
+        output_dir=str(output_dir),
+        logging_dir=str(output_dir / "logs"),
         per_device_train_batch_size=4,
         gradient_accumulation_steps=8,
         learning_rate=1e-5,
@@ -288,16 +288,20 @@ def main():
     trainer.save_model()
 
 
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("check", help="核对说话人筛选与数据划分，不训练")
+    training = commands.add_parser("train", help="从微软的预训练模型开始微调")
+    training.add_argument("--output-dir", type=Path, default=FILTERED_DIR)
+    args = parser.parse_args()
+    if args.command == "train":
+        # 本课程用单进程训练，避免继承集群的多机 rank 导致 Trainer 等待其他节点。
+        os.environ.update(WORLD_SIZE="1", RANK="0", LOCAL_RANK="-1", LOCAL_WORLD_SIZE="1")
+        train(args.output_dir)
+    elif args.command == "check":
+        select_dataset(SpeechT5Processor.from_pretrained(BASE_MODEL))
 
-os.environ.update({
-    "CUDA_VISIBLE_DEVICES": "0",
-    "WORLD_SIZE": "1",
-    "RANK": "0",
-    "LOCAL_RANK": "-1",
-    "LOCAL_WORLD_SIZE": "1",
-})
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     main()
-
-
-# TTS 系统最常用的评估方法之一是利用平均意见评分（MOS）进行定性评估。MOS 是一种主观评分系统，允许人工评估者以 1 到 5 的评分标准对合成语音的感知质量进行评分。这些分数通常通过听力测试收集，参与者会听取并评分合成的语音样本。
